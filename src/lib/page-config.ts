@@ -11,6 +11,27 @@ export const pageConfig: Record<
       "Welcome back! Here's what's happening in valoura travel today.",
   },
 
+  "/genre": {
+    title: "Genres",
+    description: "Manage music genres in your library",
+  },
+  "/artists-management": {
+    title: "Artists Management",
+    description: "Manage artists and their music catalog",
+  },
+  "/albums-management": {
+    title: "Albums Management",
+    description: "Manage albums in your music library",
+  },
+  "/songs-management": {
+    title: "Songs Management",
+    description: "Manage songs in your music library",
+  },
+  "/playlists-management": {
+    title: "Playlists Management",
+    description: "Manage curated and user-created playlists",
+  },
+
   "/payments": {
     title: "Payments",
     description:

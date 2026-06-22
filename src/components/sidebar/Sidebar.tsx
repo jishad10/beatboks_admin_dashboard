@@ -1,56 +1,66 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
-  Binoculars,
   CalendarRange,
-  ClipboardPenLine,
   CreditCard,
-  FolderRoot,
   GraduationCap,
   HousePlus,
   LayoutDashboard,
+  ListMusic,
   LogOut,
   MapPin,
   MapPinned,
-  Newspaper,
+  MicVocal,
+  Music,
   Plane,
   Settings,
   StickyNote,
+  Tag,
   UserRound,
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { signOut } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const navigation = [
   { name: "Dashboard Overview", href: "/", icon: LayoutDashboard },
   {
-    name: "Payments",
-    href: "/payments",
+    name: "Genre Management",
+    href: "/genre",
+    icon: ListMusic,
+  },
+  {
+    name: "Artists Management",
+    href: "/artists-management",
+    icon: MicVocal,
+  },
+  {
+    name: "Albums Management",
+    href: "/albums-management",
     icon: CreditCard,
   },
   {
-    name: "Visa Applications",
-    href: "/visa-applications",
-    icon: Plane,
+    name: "Songs Management",
+    href: "/songs-management",
+    icon: Music,
   },
   {
-    name: "Student Applications",
-    href: "/student-applications",
-    icon: GraduationCap,
-  },
-  {
-    name: "Tour Booking",
-    href: "/tour-booking",
-    icon: MapPin,
-  },
-  {
-    name: "Consultation",
-    href: "/consultation",
-    icon: CalendarRange,
+    name: "Playlists Management",
+    href: "/playlists-management",
+    icon: ListMusic,
   },
   {
     name: "Users Management",
@@ -58,44 +68,19 @@ const navigation = [
     icon: UserRound,
   },
   {
-    name: "Countries",
-    href: "/countries",
-    icon: MapPinned,
-  },
-  {
-    name: "Visa Types",
-    href: "/visa-types",
-    icon: StickyNote,
-  },
-  {
-    name: "Universities ",
-    href: "/universities",
-    icon: HousePlus,
-  },
-  {
-    name: "Programs",
-    href: "/programs",
-    icon: ClipboardPenLine,
-  },
-  {
-    name: "Tour Packages",
-    href: "/tour-packages",
-    icon: Binoculars,
-  },
-  {
-    name: "Blog Management",
-    href: "/blog-management",
-    icon: FolderRoot,
-  },
-  {
-    name: "Newsletter",
-    href: "/newsletter",
-    icon: Newspaper,
+    name: "Subscriptions Management",
+    href: "/subscriptions-management",
+    icon: CreditCard,
   },
   {
     name: "Settings",
     href: "/settings",
     icon: Settings,
+  },
+  {
+    name: "Tags ",
+    href: "/tags",
+    icon: Tag,
   },
 ];
 
@@ -106,6 +91,24 @@ interface SidebarProps {
 
 export function Sidebar({ open, setOpen }: SidebarProps) {
   const pathname = usePathname();
+  const { data: session } = useSession();
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const user = session?.user as
+    | { name?: string; email?: string; profileImage?: string }
+    | undefined;
+  const initials =
+    user?.name
+      ?.split(" ")
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "AU";
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    await signOut({ callbackUrl: "/signin" });
+  };
 
   return (
     <>
@@ -119,30 +122,35 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
 
       <div
         className={cn(
-          "fixed lg:sticky top-0 left-0 h-screen w-[280px] lg:w-[320px] bg-[#FAF6EE] z-50 flex flex-col transition-transform duration-300",
+          "fixed lg:sticky top-0 left-0 h-screen w-[280px] lg:w-[386px] bg-[#191919] z-50 flex flex-col transition-transform duration-300",
           open ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
         )}
       >
         {/* Mobile Close Button */}
         <div className="absolute right-4 top-4 lg:hidden">
-          <button onClick={() => setOpen(false)}>
+          <button
+            onClick={() => setOpen(false)}
+            aria-label="Close sidebar"
+            className="rounded-md p-1 text-white/70 transition-colors hover:bg-white/10 hover:text-[#CD9B46]"
+          >
             <X className="w-6 h-6" />
           </button>
         </div>
 
         {/* Logo */}
-        <div className="h-[80px] flex items-center justify-center">
+        <div className="flex h-[80px] w-full shrink-0 items-center justify-center px-6">
           <Image
-            src="/images/logo.png"
+            src="/images/das_logo.png"
             alt="Logo"
-            width={150}
-            height={120}
+            width={190}
+            height={60}
+            className="mx-auto block h-auto w-[190px] max-w-full object-contain"
             priority
           />
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 space-y-2 flex flex-col items-center px-3 overflow-y-auto mt-3">
+        <nav className="flex-1 space-y-2 flex flex-col items-center px-3 overflow-y-auto mt-5">
           {navigation.map((item) => {
             const isActive =
               pathname === item.href ||
@@ -154,16 +162,18 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
                 href={item.href}
                 onClick={() => setOpen(false)}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-[8px] px-4 py-[8px] text-sm font-medium transition-all duration-200",
+                  "group flex w-full items-center gap-3 rounded border border-transparent px-4 py-[10px] text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CD9B46]/70",
                   isActive
-                    ? "bg-[#CD9B46] text-white"
-                    : "text-[#616161] hover:bg-slate-200",
+                    ? "bg-[#00EF01] text-black shadow-[0_6px_18px_rgba(0,239,1,0.12)]"
+                    : "text-white/85 hover:border-[#CD9B46]/20 hover:bg-[#CD9B46]/10 hover:text-[#E4B864]",
                 )}
               >
                 <item.icon
                   className={cn(
-                    "h-5 w-5",
-                    isActive ? "text-white" : "text-[#616161]",
+                    "h-5 w-5 transition-colors duration-200",
+                    isActive
+                      ? "text-black"
+                      : "text-white/75 group-hover:text-[#CD9B46]",
                   )}
                 />
 
@@ -177,18 +187,74 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
           })}
         </nav>
 
-        {/* Logout */}
-        <div className="p-6">
+        {/* User and logout */}
+        <div className="border-t border-white/10 px-3 py-4">
+          <div className="mb-4 flex min-w-0 items-center gap-3 px-1">
+            <Avatar className="h-10 w-10 shrink-0 border border-white/15">
+              <AvatarImage
+                src={user?.profileImage}
+                alt={user?.name || "User profile"}
+              />
+              <AvatarFallback className="bg-[#CD9B46] text-xs font-semibold text-black">
+                {initials}
+              </AvatarFallback>
+            </Avatar>
+
+            <div className="min-w-0 leading-tight">
+              <p className="truncate text-sm font-semibold text-white">
+                {user?.name || "Admin User"}
+              </p>
+              <p className="mt-1 truncate text-xs text-white/45">
+                {user?.email || "admin@example.com"}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: "/login" })}
-            className="group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 cursor-pointer transition-all duration-300 hover:bg-red-50 hover:text-red-600"
+            onClick={() => setLogoutOpen(true)}
+            className="group flex w-full cursor-pointer items-center gap-2.5 rounded border border-red-500 px-4 py-3 text-sm font-medium text-red-500 transition-colors duration-200 hover:bg-red-500/10 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/60"
           >
-            <LogOut className="h-5 w-5 transition-colors duration-300" />
-            <span className="text-base">Log Out</span>
+            <LogOut className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+            <span>Log out</span>
           </button>
         </div>
       </div>
+
+      <Dialog
+        open={logoutOpen}
+        onOpenChange={(nextOpen) => !isLoggingOut && setLogoutOpen(nextOpen)}
+      >
+        <DialogContent
+          overlayClassName="bg-black/85"
+          className="border-neutral-700 bg-[#191919] text-white sm:max-w-md"
+        >
+          <DialogHeader>
+            <DialogTitle>Confirm logout</DialogTitle>
+            <DialogDescription className="text-neutral-400">
+              Are you sure you want to log out of your account?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-2 sm:justify-end">
+            <button
+              type="button"
+              disabled={isLoggingOut}
+              onClick={() => setLogoutOpen(false)}
+              className="cursor-pointer rounded-md border border-neutral-600 px-5 py-2.5 text-sm font-medium text-neutral-200 transition-colors hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isLoggingOut}
+              onClick={handleLogout}
+              className="cursor-pointer rounded-md bg-red-500 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isLoggingOut ? "Logging out..." : "Log out"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

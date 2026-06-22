@@ -1,51 +1,31 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { useState, ChangeEvent, FormEvent } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
-import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import React, { FormEvent, useState } from "react";
 import Image from "next/image";
-import { signIn } from "next-auth/react";
-import { toast } from "sonner";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff } from "lucide-react"; // 👈 new import
+import { useRouter } from "next/navigation";
+import { signIn } from "next-auth/react";
+import { Eye, EyeOff } from "lucide-react";
+import { toast } from "sonner";
 
-interface FormData {
-  email: string;
-  password: string;
-  rememberMe: boolean;
-}
-
-const LoginForm = () => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false); // 👈 state for toggle
+function SignInForm() {
   const router = useRouter();
-  const [formData, setFormData] = useState<FormData>({
-    email: "",
-    password: "",
-    rememberMe: false,
-  });
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const { name, value, type, checked } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : value,
-    }));
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setError("");
     try {
-      setIsLoading(true);
+      setLoading(true);
 
       const res = await signIn("credentials", {
-        email: formData?.email,
-        password: formData?.password,
+        email: email.trim(),
+        password,
         redirect: false,
       });
 
@@ -55,155 +35,143 @@ const LoginForm = () => {
 
       toast.success("Login Successfully !");
       router.push("/");
-    } catch (err: any) {
-      toast.error(err.message);
+      router.refresh();
+    } catch (caughtError: unknown) {
+      const message = caughtError instanceof Error ? caughtError.message : "Unable to sign in.";
+      setError(message);
+      toast.error(message);
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row">
-      {/* Left side - Image */}
-      <div className="w-full lg:w-1/2 h-64 lg:h-auto relative">
-        <Image
-          src="/images/signupImage.jpg"
-          alt="Sign Up Illustration"
-          fill
-          className="object-cover"
-        />
-        <div className="absolute inset-0 bg-black/30" />
-        <div className="absolute top-8 left-8 z-10">
-          <div className="flex items-center space-x-2">
-            <div className="h-[70px] w-[70px] flex items-center justify-center">
-              <Image
-                src="/images/source.gif"
-                width={200}
-                height={200}
-                className="object-cover"
-                alt="logo image"
-              />
-            </div>
-            <span className="text-2xl font-bold text-white">
-              T<span className="text-red-400">O</span>MAT
-              <span className="text-red-400">O</span>
-            </span>
+    <main className="grid min-h-screen bg-black text-white lg:grid-cols-[59%_41%]">
+      <section
+        className="relative hidden min-h-screen overflow-hidden bg-cover bg-center lg:block"
+        style={{ backgroundImage: "url('/images/authimage.png')" }}
+      >
+        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/15 to-black/70" />
+        <blockquote className="absolute bottom-10 left-8 z-10 max-w-lg text-2xl font-bold leading-tight">
+          &quot;The music platform that makes commercial
+          <br />
+          licensing effortless.&quot;
+        </blockquote>
+      </section>
+
+      <section className="relative flex min-h-screen items-center justify-center px-5 py-10 sm:px-10">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,230,37,0.035),transparent_48%)]" />
+        <div className="relative w-full max-w-[440px] rounded-xl border border-neutral-700 bg-[#151515] px-5 py-7 shadow-2xl sm:px-7 sm:py-8">
+          <div className="flex justify-center">
+            <Image
+              src="/images/das_logo.png"
+              alt="Beatboks"
+              width={142}
+              height={45}
+              className="h-auto w-[142px] object-contain"
+              priority
+            />
           </div>
-        </div>
-      </div>
 
-      {/* Right side - Form */}
-      <div className="w-full lg:w-1/2 flex items-center justify-start p-6 bg-gray-50">
-        <div className="w-full max-w-2xl">
-          <CardHeader className="text-start">
-            <CardTitle className="lg:text-[40px] md:text-[30px] text-[24px] font-semibold leading-[120%] text-[#000000]">
-              Welcome 👋
-            </CardTitle>
-            <p className="text-[#B0B0B0] text-base leading-[120%] font-normal mb-8">
-              Please enter your details
+          <div className="mt-8">
+            <h1 className="text-3xl font-semibold tracking-tight">
+              Welcome back
+            </h1>
+            <p className="mt-1 text-sm text-neutral-400">
+              Sign in to your Beatboks account
             </p>
-          </CardHeader>
+          </div>
 
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {/* Email */}
-              <div>
-                <Label htmlFor="email" className="text-base font-medium">
-                  Email Address
-                </Label>
-                <Input
-                  id="email"
-                  name="email"
-                  type="email"
-                  placeholder="Enter your email address"
-                  value={formData.email}
-                  onChange={handleInputChange}
+          <form onSubmit={handleSubmit} className="mt-7 space-y-4">
+            <label className="block space-y-2 text-xs font-medium">
+              <span>Email Address</span>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="Enter Your Email Address..."
+                className="w-full rounded-md border border-neutral-600 bg-[#393939] px-4 py-3.5 text-sm outline-none placeholder:text-neutral-500 focus:border-[#00E625]/70 focus:ring-2 focus:ring-[#00E625]/10"
+              />
+            </label>
+
+            <label className="block space-y-2 text-xs font-medium">
+              <span>Password</span>
+              <span className="relative block">
+                <input
+                  type={showPassword ? "text" : "password"}
                   required
-                  className="h-[51px] border border-[#272727] mt-2"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Enter Password..."
+                  className="w-full rounded-md border border-neutral-600 bg-[#393939] px-4 py-3.5 pr-12 text-sm outline-none placeholder:text-neutral-500 focus:border-[#00E625]/70 focus:ring-2 focus:ring-[#00E625]/10"
                 />
-              </div>
-
-              {/* Password with eye toggle */}
-              <div>
-                <Label htmlFor="password" className="text-base font-medium">
-                  Password
-                </Label>
-                <div className="relative mt-2">
-                  <Input
-                    id="password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Enter your password"
-                    value={formData.password}
-                    onChange={handleInputChange}
-                    required
-                    className="h-[51px] border border-[#272727] pr-10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-3 flex items-center text-gray-500 hover:text-gray-700"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-5 w-5" />
-                    ) : (
-                      <Eye className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Remember + Forgot */}
-              <div className="flex items-center justify-between mt-2 pb-7">
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="rememberMe"
-                    checked={formData.rememberMe}
-                    className="w-5 h-5 rounded-sm border-gray-300 text-red-600 focus:ring-red-500"
-                    onCheckedChange={(checked) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        rememberMe: checked === true,
-                      }))
-                    }
-                  />
-                  <Label htmlFor="rememberMe" className="text-sm text-gray-700">
-                    Remember Me
-                  </Label>
-                </div>
-
-                <Link href="/forgot-password">
                 <button
                   type="button"
-                  className="text-sm text-red-500 hover:text-red-700 transition"
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 cursor-pointer text-neutral-500 transition-colors hover:text-white"
                 >
-                  Forgot Password?
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
                 </button>
-                </Link>
-              </div>
+              </span>
+            </label>
 
-              {/* Submit */}
-              <Button
-                type="submit"
-                disabled={isLoading}
-                className="w-full text-base h-[51px] bg-[#EF1A26] hover:bg-[#ee5e65] text-white py-2 rounded-md transition"
+            <div className="flex items-center justify-between gap-4 text-xs">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(event) => setRemember(event.target.checked)}
+                  className="h-4 w-4 cursor-pointer accent-[#00E625]"
+                />
+                Remember Me
+              </label>
+              <Link
+                href="/forgot-password"
+                className="font-medium text-[#00E625] hover:underline"
               >
-                {isLoading ? "Sign In..." : "Sign in "}
-              </Button>
+                Forgot Password?
+              </Link>
+            </div>
 
-              {/* Sign up link */}
-              <p className="text-xs text-gray-500 mt-1 text-center">
-                Don’t have an account?{" "}
-                <Link href="/signup" className="text-red-600 hover:underline">
-                  Sign up
-                </Link>
+            {error && (
+              <p
+                role="alert"
+                className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400"
+              >
+                {error}
               </p>
-            </form>
-          </CardContent>
-        </div>
-      </div>
-    </div>
-  );
-};
+            )}
 
-export default LoginForm;
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full cursor-pointer rounded-md bg-[#00E625] px-5 py-3.5 text-sm font-bold text-black transition-colors hover:bg-[#00cc21] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading ? "Signing in..." : "Sign In"}
+            </button>
+          </form>
+
+          <p className="mt-7 text-center text-xs text-neutral-300">
+            Don&apos;t have an account?{" "}
+            <Link
+              href="/signup"
+              className="font-semibold text-[#00E625] underline underline-offset-2"
+            >
+              Register Here
+            </Link>
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+export default SignInForm;

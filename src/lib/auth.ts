@@ -1,17 +1,31 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { NextAuthOptions } from "next-auth";
-import { JWT } from "next-auth/jwt";
+import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
+
+interface LoginResponse {
+  success: boolean;
+  message?: string;
+  data?: {
+    user?: {
+      _id: string;
+      name: string;
+      email: string;
+      role: string;
+      profileImage?: string;
+      refreshToken?: string;
+    };
+    accessToken?: string;
+  };
+}
 
 export const authOptions: NextAuthOptions = {
   secret: process.env.NEXTAUTH_SECRET,
   session: {
     strategy: "jwt",
-    maxAge: 7 * 24 * 60 * 60, // 7 days
+    maxAge: 7 * 24 * 60 * 60,
   },
   cookies: {
     sessionToken: {
-      name: "next-auth.session-token-delivaryboy", // 🔹 আলাদা কুকি নাম
+      name: "next-auth.session-token-larsfalck-admin",
       options: {
         httpOnly: true,
         sameSite: "lax",
@@ -24,82 +38,72 @@ export const authOptions: NextAuthOptions = {
     CredentialsProvider({
       name: "Credentials",
       credentials: {
-        email: { label: "Email", type: "text", placeholder: "email" },
-        password: { label: "Password", type: "password", placeholder: "password" },
+        email: { label: "Email", type: "email" },
+        password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
+        if (!credentials?.email || !credentials.password) {
           throw new Error("Please enter your email and password");
         }
 
-        try {
-          const res = await fetch(
-            `${process.env.NEXT_PUBLIC_BACKEND_API_URL}/user/signin`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                email: credentials.email,
-                password: credentials.password,
-              }),
-            }
-          );
+        const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+        if (!baseUrl) throw new Error("Backend API URL is not configured");
 
-          const response = await res.json();
-          console.log("Backend login response:", response);
+        const response = await fetch(`${baseUrl.replace(/\/$/, "")}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: credentials.email.trim(),
+            password: credentials.password,
+          }),
+          cache: "no-store",
+        });
 
-          if (!res.ok || !response?.success) {
-            throw new Error(response?.message || "Login failed");
-          }
-
-          const user = response.data?.user || response.data;
-          if (!user) throw new Error("User data not found");
-
-          if (user.role !== "deliveryboy") {
-            throw new Error("Only Seller users can access this dashboard");
-          }
-
-          const accessToken = response.data?.accessToken || response.accessToken || null;
-
-          return {
-            id: user._id,
-            name: user.name,
-            email: user.email,
-            phoneNumber: user.phoneNumber || null,
-            role: user.role,
-            profileImage: user.profileImage || null,
-            accessToken,
-          };
-        } catch (error) {
-          console.error("Authentication error:", error);
-          const message =
-            error instanceof Error ? error.message : "Authentication failed";
-          throw new Error(message);
+        const payload = (await response.json().catch(() => null)) as LoginResponse | null;
+        if (!response.ok || payload?.success !== true) {
+          throw new Error(payload?.message || "Login failed");
         }
+
+        const user = payload.data?.user;
+        const accessToken = payload.data?.accessToken;
+        if (!user) throw new Error("User data was not returned by the server");
+        if (!accessToken) throw new Error("Access token was not returned by the server");
+
+        if (user.role !== "ADMIN") {
+          throw new Error("Only administrators can access this dashboard");
+        }
+
+        return {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          profileImage: user.profileImage || null,
+          accessToken,
+          refreshToken: user.refreshToken || null,
+        };
       },
     }),
   ],
-
   callbacks: {
-    async jwt({ token, user }: { token: JWT; user?: any }) {
+    async jwt({ token, user }) {
       if (user) {
         token.id = user.id;
         token.name = user.name;
         token.email = user.email;
-        token.phoneNumber = user.phoneNumber;
         token.role = user.role;
         token.profileImage = user.profileImage;
         token.accessToken = user.accessToken;
+        token.refreshToken = user.refreshToken;
       }
       return token;
     },
-
-    async session({ session, token }: { session: any; token: JWT }) {
+    async session({ session, token }) {
       session.user = {
+        ...session.user,
         id: token.id,
         name: token.name,
         email: token.email,
-        phoneNumber: token.phoneNumber,
         role: token.role,
         profileImage: token.profileImage,
         accessToken: token.accessToken,
