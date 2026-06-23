@@ -1,25 +1,20 @@
+export interface AlbumArtist {
+  _id: string;
+  name: string;
+  description?: string;
+  image?: string;
+}
+
 export interface Album {
-  id: number;
+  _id: string;
   name: string;
-  artist: string;
+  artists: AlbumArtist[];
   releaseDate: string;
-  songs: number;
+  coverImage?: string;
+  coverImageKey?: string;
+  status?: "active" | "inactive" | string;
   description: string;
-  color: string;
-  cover?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  songCount?: number;
 }
-
-export interface AlbumFormValues {
-  name: string;
-  artist: string;
-  releaseDate: string;
-  cover?: string;
-}
-
-export const artistOptions = [
-  "Neon Wolves",
-  "Neon Geisha",
-  "Ocean Drift",
-  "Synthwave Riders",
-  "Kim Joon",
-];

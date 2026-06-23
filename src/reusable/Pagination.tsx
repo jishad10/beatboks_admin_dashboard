@@ -20,8 +20,11 @@ function Pagination({
   disabled = false,
 }: PaginationProps) {
   const totalPages = Math.max(1, Math.ceil(total / limit));
-  const startItem = total === 0 ? 0 : (page - 1) * limit + 1;
-  const endItem = total === 0 ? 0 : Math.min(total, startItem + currentCount - 1);
+  const safePage = Math.min(Math.max(page, 1), totalPages);
+  const startItem = total === 0 ? 0 : (safePage - 1) * limit + 1;
+  const fallbackCount = total === 0 ? 0 : Math.min(limit, total - startItem + 1);
+  const visibleCount = currentCount > 0 ? currentCount : fallbackCount;
+  const endItem = total === 0 ? 0 : Math.min(total, startItem + visibleCount - 1);
 
   const pages = Array.from({ length: totalPages }, (_, index) => index + 1);
   const visiblePages =
@@ -32,7 +35,7 @@ function Pagination({
         ).sort((a, b) => a - b);
 
   const handlePageChange = (nextPage: number) => {
-    if (disabled || nextPage < 1 || nextPage > totalPages || nextPage === page) {
+    if (disabled || nextPage < 1 || nextPage > totalPages || nextPage === safePage) {
       return;
     }
 
@@ -45,12 +48,11 @@ function Pagination({
         Showing {startItem} to {endItem} of {total} results
       </div>
 
-      {totalPages > 1 && (
       <nav aria-label="Pagination" className="flex items-center gap-2 self-end sm:self-auto">
         <button
           type="button"
-          disabled={disabled || page <= 1}
-          onClick={() => handlePageChange(page - 1)}
+          disabled={disabled || safePage <= 1}
+          onClick={() => handlePageChange(safePage - 1)}
           aria-label="Go to previous page"
           className="flex h-9 w-9 items-center cursor-pointer justify-center rounded border border-neutral-700 bg-[#181818] text-neutral-300 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:border-neutral-800 disabled:text-neutral-600 disabled:hover:bg-[#181818]"
         >
@@ -69,9 +71,9 @@ function Pagination({
                 disabled={disabled}
                 onClick={() => handlePageChange(pageNumber)}
                 aria-label={`Go to page ${pageNumber}`}
-                aria-current={pageNumber === page ? "page" : undefined}
+                aria-current={pageNumber === safePage ? "page" : undefined}
                 className={`flex h-9 min-w-9 items-center cursor-pointer justify-center rounded border px-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
-                  pageNumber === page
+                  pageNumber === safePage
                     ? "border-[#00E625] bg-[#00E625] text-black"
                     : "border-neutral-700 bg-[#181818] text-neutral-300 hover:border-neutral-500 hover:bg-neutral-800 hover:text-white"
                 }`}
@@ -84,15 +86,14 @@ function Pagination({
 
         <button
           type="button"
-          disabled={disabled || page >= totalPages}
-          onClick={() => handlePageChange(page + 1)}
+          disabled={disabled || safePage >= totalPages}
+          onClick={() => handlePageChange(safePage + 1)}
           aria-label="Go to next page"
           className="flex h-9 w-9 items-center cursor-pointer justify-center rounded border border-neutral-700 bg-[#181818] text-neutral-300 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:border-neutral-800 disabled:text-neutral-600 disabled:hover:bg-[#181818]"
         >
           ›
         </button>
       </nav>
-      )}
     </div>
   );
 }
