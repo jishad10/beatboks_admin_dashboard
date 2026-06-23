@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSession } from "next-auth/react";
 import { Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import Pagination from "@/reusable/Pagination";
 import AddArtists from "./AddArtists";
 import EditArtists from "./EditArtists";
@@ -15,25 +18,38 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { Artist, ArtistFormValues } from "./types";
+import type { Artist } from "./types";
 
-const biography =
-  "A collection of emotionally driven tracks that blend modern production with timeless melodies. This artist takes listeners on a journey through love, growth, and self-discovery, delivering a rich and immersive musical experience from start to finish.";
+interface PaginationInfo {
+  currentPage: number;
+  totalPages: number;
+  totalData: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
 
-const initialArtists: Artist[] = [
-  { id: 1, name: "Neon Wolves", songs: 12, color: "bg-violet-600", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 2, name: "Neon Geisha", songs: 13, color: "bg-cyan-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 3, name: "Ocean Drift", songs: 10, color: "bg-rose-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 4, name: "Synthwave Riders", songs: 11, color: "bg-pink-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 5, name: "Kim Joon", songs: 14, color: "bg-amber-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 6, name: "Midnight Echo", songs: 9, color: "bg-indigo-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 7, name: "Lunar Arcade", songs: 16, color: "bg-emerald-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 8, name: "Velvet Horizon", songs: 8, color: "bg-fuchsia-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 9, name: "Electric Bloom", songs: 15, color: "bg-sky-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 10, name: "Nova Pulse", songs: 7, color: "bg-orange-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 11, name: "Crystal Lines", songs: 18, color: "bg-purple-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-  { id: 12, name: "Afterglow", songs: 6, color: "bg-teal-500", biography, twitter: "https://twitter.com/yourprofile", instagram: "https://instagram.com/yourprofile" },
-];
+interface ArtistsData {
+  artists: Artist[];
+  paginationInfo?: PaginationInfo;
+}
+
+interface ApiResponse<T> {
+  success: boolean;
+  message?: string;
+  data: T;
+  meta?: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+function getApiBaseUrl() {
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+  if (!baseUrl) throw new Error("Backend API URL is not configured.");
+  return baseUrl.replace(/\/$/, "");
+}
 
 function getInitials(name: string) {
   return name
@@ -44,70 +60,143 @@ function getInitials(name: string) {
     .toUpperCase();
 }
 
+function ArtistTableSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, index) => (
+        <tr key={index}>
+          <td className="px-5 py-[18px]">
+            <div className="h-9 w-9 animate-pulse rounded-lg bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="h-4 w-36 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="mx-auto h-4 w-10 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="mx-auto flex justify-center gap-2">
+              <div className="h-9 w-9 animate-pulse rounded-md bg-neutral-800" />
+              <div className="h-9 w-9 animate-pulse rounded-md bg-neutral-800" />
+              <div className="h-9 w-9 animate-pulse rounded-md bg-neutral-800" />
+            </div>
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
 function ArtistsManagement() {
-  const [artists, setArtists] = useState(initialArtists);
+  const { data: session } = useSession();
+  const accessToken = (session?.user as { accessToken?: string } | undefined)?.accessToken;
+  const queryClient = useQueryClient();
+
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [viewingArtist, setViewingArtist] = useState<Artist | null>(null);
-  const [editingArtist, setEditingArtist] = useState<Artist | null>(null);
+  const [viewingArtistId, setViewingArtistId] = useState<string | null>(null);
+  const [editingArtistId, setEditingArtistId] = useState<string | null>(null);
   const [deletingArtist, setDeletingArtist] = useState<Artist | null>(null);
   const itemsPerPage = 5;
 
-  const filteredArtists = useMemo(() => {
+  const artistsQuery = useQuery({
+    queryKey: ["artists", currentPage, itemsPerPage, search],
+    enabled: Boolean(accessToken),
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(currentPage),
+        limit: String(itemsPerPage),
+      });
+
+      if (search.trim()) {
+        params.set("search", search.trim());
+      }
+
+      const response = await fetch(`${getApiBaseUrl()}/artist?${params.toString()}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response.json().catch(() => null)) as ApiResponse<ArtistsData> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load artists.");
+      }
+
+      return data;
+    },
+  });
+
+  const singleArtistQuery = useQuery({
+    queryKey: ["artist", viewingArtistId],
+    enabled: Boolean(accessToken && viewingArtistId),
+    queryFn: async () => {
+      const response = await fetch(`${getApiBaseUrl()}/artist/${viewingArtistId}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response.json().catch(() => null)) as ApiResponse<Artist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load artist.");
+      }
+
+      return data.data;
+    },
+  });
+
+  const deleteArtistMutation = useMutation({
+    mutationFn: async (artistId: string) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/artist/${artistId}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response.json().catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to delete artist.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Artist deleted successfully.");
+      await queryClient.invalidateQueries({ queryKey: ["artists"] });
+      setDeletingArtist(null);
+    },
+    onError: (error: unknown) => {
+      toast.error(error instanceof Error ? error.message : "Unable to delete artist.");
+    },
+  });
+
+  const artists = useMemo(
+    () => artistsQuery.data?.data.artists || [],
+    [artistsQuery.data?.data.artists],
+  );
+  const totalItems =
+    artistsQuery.data?.data.paginationInfo?.totalData ??
+    artistsQuery.data?.meta?.total ??
+    artists.length;
+
+  const visibleArtists = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return artists;
 
-    return artists.filter((artist) =>
-      artist.name.toLowerCase().includes(query),
-    );
-  }, [search]);
+    return artists.filter((artist) => artist.name.toLowerCase().includes(query));
+  }, [artists, search]);
 
   useEffect(() => {
     setCurrentPage(1);
   }, [search]);
-
-  const currentArtists = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    return filteredArtists.slice(start, start + itemsPerPage);
-  }, [currentPage, filteredArtists]);
-
-  const addArtist = (values: ArtistFormValues) => {
-    setArtists((current) => [
-      {
-        id: Date.now(),
-        name: values.name,
-        biography: values.biography || biography,
-        image: values.image,
-        songs: 0,
-        color: "bg-violet-600",
-        twitter: "https://twitter.com/yourprofile",
-        instagram: "https://instagram.com/yourprofile",
-      },
-      ...current,
-    ]);
-    setCurrentPage(1);
-    setIsAddOpen(false);
-  };
-
-  const updateArtist = (values: ArtistFormValues) => {
-    if (!editingArtist) return;
-    setArtists((current) =>
-      current.map((artist) =>
-        artist.id === editingArtist.id ? { ...artist, ...values } : artist,
-      ),
-    );
-    setEditingArtist(null);
-  };
-
-  const deleteArtist = () => {
-    if (!deletingArtist) return;
-    setArtists((current) =>
-      current.filter((artist) => artist.id !== deletingArtist.id),
-    );
-    setDeletingArtist(null);
-    setCurrentPage(1);
-  };
 
   return (
     <section className="w-full font-sans text-white">
@@ -118,7 +207,7 @@ function ArtistsManagement() {
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search songs, artists, albums ..."
+            placeholder="Search artists..."
             aria-label="Search artists"
             className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-[15px] text-neutral-200 outline-none transition placeholder:text-sm placeholder:text-neutral-500 focus:border-[#00E625]/50 focus:ring-2 focus:ring-[#00E625]/10"
           />
@@ -127,7 +216,8 @@ function ArtistsManagement() {
         <button
           type="button"
           onClick={() => setIsAddOpen(true)}
-          className="flex cursor-pointer items-center gap-2 self-end rounded-full bg-[#00E625] px-6 py-2.5 text-sm font-bold text-black transition-colors hover:bg-[#00cc21] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E625]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-black sm:self-auto"
+          disabled={!accessToken}
+          className="flex cursor-pointer items-center gap-2 self-end rounded-full bg-[#00E625] px-6 py-2.5 text-sm font-bold text-black transition-colors hover:bg-[#00cc21] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E625]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-black disabled:cursor-not-allowed disabled:opacity-60 sm:self-auto"
         >
           <Plus className="h-[18px] w-[18px]" strokeWidth={2.5} />
           Add Artist
@@ -151,30 +241,46 @@ function ArtistsManagement() {
             </thead>
 
             <tbody className="divide-y divide-neutral-600">
-              {currentArtists.length > 0 ? (
-                currentArtists.map((artist) => (
+              {artistsQuery.isLoading ? (
+                <ArtistTableSkeleton rows={itemsPerPage} />
+              ) : artistsQuery.error ? (
+                <tr>
+                  <td colSpan={4} className="px-5 py-12 text-center text-base text-rose-400">
+                    {artistsQuery.error instanceof Error
+                      ? artistsQuery.error.message
+                      : "Unable to load artists."}
+                  </td>
+                </tr>
+              ) : visibleArtists.length > 0 ? (
+                visibleArtists.map((artist) => (
                   <tr
-                    key={artist.name}
+                    key={artist._id}
                     className="transition-colors hover:bg-white/[0.025]"
                   >
                     <td className="px-5 py-[18px]">
-                      <span
-                        className={`flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold text-white ${artist.color}`}
-                      >
-                        {getInitials(artist.name)}
-                      </span>
+                      {artist.image ? (
+                        <img
+                          src={artist.image}
+                          alt={artist.name}
+                          className="h-9 w-9 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold text-white">
+                          {getInitials(artist.name)}
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-5 py-[18px] font-medium text-neutral-100">
                       {artist.name}
                     </td>
                     <td className="whitespace-nowrap px-5 py-[18px] text-center text-neutral-200">
-                      {artist.songs}
+                      {artist.songCount ?? 0}
                     </td>
                     <td className="whitespace-nowrap px-5 py-[18px] text-center">
                       <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setViewingArtist(artist)}
+                          onClick={() => setViewingArtistId(artist._id)}
                           aria-label={`View ${artist.name}`}
                           className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-neutral-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                         >
@@ -182,7 +288,7 @@ function ArtistsManagement() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditingArtist(artist)}
+                          onClick={() => setEditingArtistId(artist._id)}
                           aria-label={`Edit ${artist.name}`}
                           className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-neutral-200 transition-colors hover:bg-[#00E625]/10 hover:text-[#00E625] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E625]/50"
                         >
@@ -202,10 +308,7 @@ function ArtistsManagement() {
                 ))
               ) : (
                 <tr>
-                  <td
-                    colSpan={4}
-                    className="px-5 py-12 text-center text-base text-neutral-400"
-                  >
+                  <td colSpan={4} className="px-5 py-12 text-center text-base text-neutral-400">
                     No artists found.
                   </td>
                 </tr>
@@ -218,9 +321,10 @@ function ArtistsManagement() {
       <Pagination
         page={currentPage}
         limit={itemsPerPage}
-        total={filteredArtists.length}
-        currentCount={currentArtists.length}
+        total={totalItems}
+        currentCount={visibleArtists.length}
         onPageChange={setCurrentPage}
+        disabled={artistsQuery.isFetching}
       />
 
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
@@ -229,36 +333,71 @@ function ArtistsManagement() {
             <DialogTitle className="text-2xl">Add New Artist</DialogTitle>
             <DialogDescription className="sr-only">Create a new artist profile.</DialogDescription>
           </DialogHeader>
-          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]" aria-label="Close add artist dialog">×</DialogClose>
-          <AddArtists onCancel={() => setIsAddOpen(false)} onSubmit={addArtist} />
+          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]" aria-label="Close add artist dialog">x</DialogClose>
+          {accessToken ? (
+            <AddArtists
+              accessToken={accessToken}
+              onCancel={() => setIsAddOpen(false)}
+              onSuccess={() => setIsAddOpen(false)}
+            />
+          ) : (
+            <p className="text-sm text-rose-400">You are not authorized.</p>
+          )}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={editingArtist !== null} onOpenChange={(open) => !open && setEditingArtist(null)}>
+      <Dialog open={editingArtistId !== null} onOpenChange={(open) => !open && setEditingArtistId(null)}>
         <DialogContent showCloseButton={false} className="max-h-[92vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="text-2xl">Edit Artist</DialogTitle>
             <DialogDescription className="sr-only">Update artist information.</DialogDescription>
           </DialogHeader>
-          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]" aria-label="Close edit artist dialog">×</DialogClose>
-          {editingArtist && <EditArtists key={editingArtist.id} artist={editingArtist} onCancel={() => setEditingArtist(null)} onSubmit={updateArtist} />}
+          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]" aria-label="Close edit artist dialog">x</DialogClose>
+          {editingArtistId && accessToken ? (
+            <EditArtists
+              key={editingArtistId}
+              artistId={editingArtistId}
+              accessToken={accessToken}
+              onCancel={() => setEditingArtistId(null)}
+              onSuccess={() => setEditingArtistId(null)}
+            />
+          ) : (
+            <p className="text-sm text-rose-400">You are not authorized.</p>
+          )}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={viewingArtist !== null} onOpenChange={(open) => !open && setViewingArtist(null)}>
+      <Dialog open={viewingArtistId !== null} onOpenChange={(open) => !open && setViewingArtistId(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>View Artist</DialogTitle>
             <DialogDescription className="sr-only">View complete artist details.</DialogDescription>
           </DialogHeader>
-          {viewingArtist && <ViewArtists artist={viewingArtist} />}
+          {singleArtistQuery.isLoading ? (
+            <div className="space-y-4 border-t border-neutral-700 pt-5">
+              <div className="h-4 w-32 animate-pulse rounded-full bg-neutral-800" />
+              <div className="h-4 w-48 animate-pulse rounded-full bg-neutral-800" />
+              <div className="h-20 w-full animate-pulse rounded-md bg-neutral-800" />
+              <div className="h-32 w-32 animate-pulse rounded-md bg-neutral-800" />
+            </div>
+          ) : singleArtistQuery.error ? (
+            <p className="border-t border-neutral-700 pt-5 text-sm text-rose-400">
+              {singleArtistQuery.error instanceof Error
+                ? singleArtistQuery.error.message
+                : "Unable to load artist."}
+            </p>
+          ) : singleArtistQuery.data ? (
+            <ViewArtists artist={singleArtistQuery.data} />
+          ) : null}
         </DialogContent>
       </Dialog>
 
       <DeleteModal
         open={deletingArtist !== null}
         onClose={() => setDeletingArtist(null)}
-        onConfirm={deleteArtist}
+        onConfirm={() => {
+          if (deletingArtist) deleteArtistMutation.mutate(deletingArtist._id);
+        }}
         title="Delete Artist"
         description={`Are you sure you want to delete ${deletingArtist?.name || "this artist"}? This action cannot be undone.`}
       />

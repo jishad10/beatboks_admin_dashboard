@@ -1,16 +1,17 @@
 export interface Artist {
-  id: number;
+  _id: string;
   name: string;
-  songs: number;
-  color: string;
-  biography: string;
-  twitter: string;
-  instagram: string;
+  description: string;
   image?: string;
+  imageKey?: string;
+  status?: "active" | "inactive" | string;
+  createdAt?: string;
+  updatedAt?: string;
+  songCount?: number;
 }
 
 export interface ArtistFormValues {
   name: string;
-  biography: string;
-  image?: string;
+  description: string;
+  image?: File;
 }
