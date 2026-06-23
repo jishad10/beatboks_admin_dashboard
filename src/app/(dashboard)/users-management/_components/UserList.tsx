@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useSession } from "next-auth/react";
 import { Eye } from "lucide-react";
 import Pagination from "@/reusable/Pagination";
 import ViewUserDetails, { type ManagedUser } from "./ViewUserDetails";
@@ -13,29 +15,112 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-const users: ManagedUser[] = [
-  { id: 1, name: "Alex Morgan", email: "alex.morgan@email.com", subscription: "Yearly", joined: "2023-08-14", playlists: 7, active: true },
-  { id: 2, name: "Priya Sharma", email: "priya.sharma@email.com", subscription: "Monthly", joined: "2024-01-03", playlists: 4, active: true },
-  { id: 3, name: "Tom Chen", email: "tom.chen@email.com", subscription: "Free", joined: "2024-04-17", playlists: 2, active: true },
-  { id: 4, name: "Sofia Reyes", email: "sofia.reyes@email.com", subscription: "Yearly", joined: "2023-11-29", playlists: 9, active: true },
-  { id: 5, name: "Marcus Lee", email: "marcus.lee@email.com", subscription: "Monthly", joined: "2023-06-05", playlists: 5, active: true },
-  { id: 6, name: "Emma Wilson", email: "emma.wilson@email.com", subscription: "Free", joined: "2024-05-22", playlists: 1, active: true },
-  { id: 7, name: "James Park", email: "james.park@email.com", subscription: "Yearly", joined: "2022-12-10", playlists: 12, active: true },
-  { id: 8, name: "Ava Thompson", email: "ava.thompson@email.com", subscription: "Monthly", joined: "2024-02-08", playlists: 3, active: true },
-  { id: 9, name: "Noah Williams", email: "noah.williams@email.com", subscription: "Free", joined: "2024-03-19", playlists: 2, active: false },
-  { id: 10, name: "Mia Garcia", email: "mia.garcia@email.com", subscription: "Yearly", joined: "2023-04-12", playlists: 8, active: true },
-  { id: 11, name: "Ethan Brown", email: "ethan.brown@email.com", subscription: "Monthly", joined: "2023-09-26", playlists: 6, active: true },
-  { id: 12, name: "Olivia Davis", email: "olivia.davis@email.com", subscription: "Free", joined: "2024-06-01", playlists: 1, active: true },
-];
+interface PaginationInfo {
+  currentPage: number;
+  totalPages: number;
+  totalData: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
+
+interface UsersData {
+  users: ManagedUser[];
+  paginationInfo?: PaginationInfo;
+}
+
+interface ApiResponse<T> {
+  success: boolean;
+  message?: string;
+  data: T;
+  meta?: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+function getApiBaseUrl() {
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+  if (!baseUrl) throw new Error("Backend API URL is not configured.");
+  return baseUrl.replace(/\/$/, "");
+}
+
+function formatDate(date?: string | null) {
+  if (!date) return "N/A";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(date));
+}
+
+function UserTableSkeleton({ rows = 7 }: { rows?: number }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, index) => (
+        <tr key={index}>
+          <td className="px-5 py-5">
+            <div className="mx-auto h-4 w-32 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-5">
+            <div className="mx-auto h-4 w-44 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-5">
+            <div className="mx-auto h-6 w-20 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-5">
+            <div className="mx-auto h-4 w-28 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-5">
+            <div className="mx-auto h-9 w-9 animate-pulse rounded-md bg-neutral-800" />
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
 
 function UserList() {
+  const { data: session } = useSession();
+  const accessToken = (session?.user as { accessToken?: string } | undefined)?.accessToken;
   const [page, setPage] = useState(1);
   const [selectedUser, setSelectedUser] = useState<ManagedUser | null>(null);
   const limit = 7;
-  const visibleUsers = useMemo(
-    () => users.slice((page - 1) * limit, page * limit),
-    [page],
+
+  const usersQuery = useQuery({
+    queryKey: ["users", page, limit],
+    enabled: Boolean(accessToken),
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(limit),
+      });
+
+      const response = await fetch(`${getApiBaseUrl()}/user/all-users?${params.toString()}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response.json().catch(() => null)) as ApiResponse<UsersData> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load users.");
+      }
+
+      return data;
+    },
+  });
+
+  const users = useMemo(
+    () => usersQuery.data?.data.users || [],
+    [usersQuery.data?.data.users],
   );
+  const totalUsers =
+    usersQuery.data?.data.paginationInfo?.totalData ??
+    usersQuery.data?.meta?.total ??
+    users.length;
 
   return (
     <section className="w-full text-white">
@@ -52,24 +137,52 @@ function UserList() {
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-700">
-              {visibleUsers.map((user) => (
-                <tr key={user.id} className="text-center transition-colors hover:bg-white/[0.025]">
-                  <td className="px-5 py-5 font-medium">{user.name}</td>
-                  <td className="px-5 py-5 text-neutral-200">{user.email}</td>
-                  <td className="px-5 py-5 font-medium">{user.subscription}</td>
-                  <td className="px-5 py-5">{user.joined}</td>
-                  <td className="px-5 py-5">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUser(user)}
-                      aria-label={`View ${user.name}`}
-                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/10"
-                    >
-                      <Eye className="h-[18px] w-[18px]" />
-                    </button>
+              {usersQuery.isLoading ? (
+                <UserTableSkeleton rows={limit} />
+              ) : usersQuery.error ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-12 text-center text-rose-400">
+                    {usersQuery.error instanceof Error
+                      ? usersQuery.error.message
+                      : "Unable to load users."}
                   </td>
                 </tr>
-              ))}
+              ) : users.length ? (
+                users.map((user) => (
+                  <tr key={user._id} className="text-center transition-colors hover:bg-white/[0.025]">
+                    <td className="px-5 py-5 font-medium">{user.name}</td>
+                    <td className="px-5 py-5 text-neutral-200">{user.email}</td>
+                    <td className="px-5 py-5 font-medium">
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
+                          user.hasActiveSubscription
+                            ? "bg-[#00E625] text-black"
+                            : "border border-neutral-700 text-neutral-300"
+                        }`}
+                      >
+                        {user.subscription?.status || "N/A"}
+                      </span>
+                    </td>
+                    <td className="px-5 py-5">{formatDate(user.createdAt)}</td>
+                    <td className="px-5 py-5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUser(user)}
+                        aria-label={`View ${user.name}`}
+                        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-white/10"
+                      >
+                        <Eye className="h-[18px] w-[18px]" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5} className="px-5 py-12 text-center text-neutral-400">
+                    No users found.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -78,9 +191,10 @@ function UserList() {
       <Pagination
         page={page}
         limit={limit}
-        total={users.length}
-        currentCount={visibleUsers.length}
+        total={totalUsers}
+        currentCount={users.length}
         onPageChange={setPage}
+        disabled={usersQuery.isFetching}
       />
 
       <Dialog
@@ -89,7 +203,7 @@ function UserList() {
       >
         <DialogContent
           showCloseButton={false}
-          className="border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+          className="max-h-[90vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl"
         >
           <DialogHeader>
             <DialogTitle className="text-2xl">User Details</DialogTitle>
@@ -101,7 +215,7 @@ function UserList() {
             aria-label="Close user details"
             className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]"
           >
-            ×
+            x
           </DialogClose>
           {selectedUser && <ViewUserDetails user={selectedUser} />}
         </DialogContent>

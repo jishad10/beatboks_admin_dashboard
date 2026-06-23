@@ -1,18 +1,23 @@
-export type SubscriptionStatus = "Active" | "Inactive";
+export type BillingCycle = "monthly" | "yearly" | string;
+export type PlanStatus = "active" | "inactive" | string;
 
 export interface Subscription {
-  id: number;
+  _id: string;
   name: string;
   price: number;
-  billingCycle: string;
+  billingCycle: BillingCycle;
   features: string[];
-  activeUsers: number;
-  status: SubscriptionStatus;
+  status: PlanStatus;
+  createdAt?: string;
+  updatedAt?: string;
+  activeUsers?: number;
 }
 
-export type SubscriptionFormValues = Pick<
-  Subscription,
-  "name" | "price" | "billingCycle" | "features" | "status"
->;
+export interface PlanFormValues {
+  name: string;
+  price: number;
+  billingCycle: BillingCycle;
+  features: string[];
+}
 
-export const billingCycleOptions = ["Basic", "Monthly", "Yearly"];
+export const billingCycleOptions: BillingCycle[] = ["monthly", "yearly"];
