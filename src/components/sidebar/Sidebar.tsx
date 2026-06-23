@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
+  Activity,
   CalendarRange,
   CreditCard,
   GraduationCap,
@@ -71,6 +72,11 @@ const navigation = [
     name: "Subscriptions Management",
     href: "/subscriptions-management",
     icon: CreditCard,
+  },
+  {
+    name: "Activities",
+    href: "/activity",
+    icon: Activity,
   },
   {
     name: "Settings",

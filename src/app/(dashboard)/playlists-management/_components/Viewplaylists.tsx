@@ -1,118 +1,311 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Clock3, MoreHorizontal, Search } from "lucide-react";
-import type { Playlist } from "./types";
-
-const recommendedSongs = [
-  {
-    name: "Morning Serenity",
-    album: "Morning Serenity",
-    color: "from-amber-300 to-orange-600",
-  },
-  {
-    name: "Ocean Breeze",
-    album: "Ocean Breeze",
-    color: "from-cyan-300 to-blue-700",
-  },
-  {
-    name: "Zen Journey",
-    album: "Zen Journey",
-    color: "from-lime-300 to-emerald-700",
-  },
-  {
-    name: "Sunset Dreams",
-    album: "Sunset Dreams",
-    color: "from-orange-300 to-rose-700",
-  },
-  {
-    name: "Midnight Calm",
-    album: "City Lights",
-    color: "from-sky-400 to-indigo-950",
-  },
-];
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Clock3, Music2, Pause, Play, Plus, Search, Trash2 } from "lucide-react";
+import type { Playlist, PlaylistSong } from "./types";
 
 interface ViewPlaylistsProps {
   playlist: Playlist;
-  onSongAdded: () => void;
+  songs: PlaylistSong[];
+  songsLoading?: boolean;
+  songsError?: string;
+  onBack: () => void;
+  onAddSong: (songId: string) => void;
+  onRemoveSong: (songId: string) => void;
+  addingSongId?: string;
+  removingSongId?: string;
 }
 
-function ViewPlaylists({ playlist, onSongAdded }: ViewPlaylistsProps) {
-  const [query, setQuery] = useState("");
-  const [added, setAdded] = useState<string[]>([]);
-  const filtered = useMemo(
-    () =>
-      recommendedSongs.filter((song) =>
-        song.name.toLowerCase().includes(query.toLowerCase()),
-      ),
-    [query],
+function initials(name: string) {
+  return name
+    .split(" ")
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function formatDuration(seconds?: number) {
+  if (!seconds) return "0:00";
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = Math.floor(seconds % 60);
+  return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
+}
+
+function songArtists(song: PlaylistSong) {
+  return song.artists?.map((artist) => artist.name).join(", ") || "Unknown artist";
+}
+
+function songAlbum(song: PlaylistSong) {
+  return song.albums?.map((album) => album.name).join(", ") || "No album";
+}
+
+function realPlaylistSongs(playlist: Playlist) {
+  return playlist.songs.filter((song): song is PlaylistSong => typeof song !== "string");
+}
+
+function playlistSongIds(playlist: Playlist) {
+  return new Set(
+    playlist.songs.map((song) => (typeof song === "string" ? song : song._id)),
   );
-  const addSong = (name: string) => {
-    setAdded((current) => [...current, name]);
-    onSongAdded();
+}
+
+function ownerName(playlist: Playlist) {
+  if (!playlist.owner) return "You";
+  if (typeof playlist.owner === "string") return "You";
+  return playlist.owner.name || "You";
+}
+
+function ViewPlaylists({
+  playlist,
+  songs,
+  songsLoading = false,
+  songsError,
+  onBack,
+  onAddSong,
+  onRemoveSong,
+  addingSongId,
+  removingSongId,
+}: ViewPlaylistsProps) {
+  const [query, setQuery] = useState("");
+  const [playingSongId, setPlayingSongId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const selectedIds = useMemo(() => playlistSongIds(playlist), [playlist]);
+  const currentSongs = useMemo(() => realPlaylistSongs(playlist), [playlist]);
+  const availableSongs = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+
+    return songs.filter((song) => {
+      if (!normalizedQuery) return true;
+
+      return [song.name, songArtists(song), songAlbum(song)]
+        .some((value) => value.toLowerCase().includes(normalizedQuery));
+	    });
+  }, [query, songs]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+
+    return () => {
+      audio?.pause();
+    };
+  }, []);
+
+  const togglePlay = async (song: PlaylistSong) => {
+    if (!song.audioFile || !audioRef.current) return;
+
+    if (playingSongId === song._id) {
+      audioRef.current.pause();
+      setPlayingSongId(null);
+      return;
+    }
+
+    audioRef.current.src = song.audioFile;
+    audioRef.current.currentTime = 0;
+
+    try {
+      await audioRef.current.play();
+      setPlayingSongId(song._id);
+    } catch {
+      setPlayingSongId(null);
+    }
   };
 
   return (
-    <div className="text-white">
-      <div className="grid grid-cols-[2fr_1.1fr_1fr_auto] items-center gap-4 border-b border-neutral-700 pb-4 text-sm">
-        <span>#Title</span>
-        <span>Album</span>
-        <span>Date added</span>
-        <Clock3 className="h-4 w-4" />
+    <section className="w-full text-white">
+      <audio ref={audioRef} onEnded={() => setPlayingSongId(null)} className="hidden" />
+      <button
+        type="button"
+        onClick={onBack}
+        className="mb-5 inline-flex cursor-pointer items-center gap-2 rounded-full border border-neutral-800 bg-[#111] px-4 py-2 text-sm text-neutral-200 hover:border-neutral-600 hover:bg-neutral-900"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to playlists
+      </button>
+
+      <div className="grid gap-5 rounded-xl border border-neutral-800 bg-[#111] p-5 md:grid-cols-[180px_1fr_auto] md:items-end">
+        {playlist.coverImage ? (
+          <img src={playlist.coverImage} alt={playlist.name} className="h-44 w-full rounded-lg object-cover md:h-44 md:w-44" />
+        ) : (
+          <div className="flex h-44 w-full items-center justify-center rounded-lg bg-[#00E625]/10 text-4xl font-bold text-[#00E625] md:w-44">
+            {initials(playlist.name)}
+          </div>
+        )}
+
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#00E625]">
+            {playlist.ownerType} playlist
+          </p>
+          <h2 className="mt-2 break-words text-3xl font-bold md:text-5xl">{playlist.name}</h2>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-400">
+            {playlist.description || "No description added."}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2 text-xs text-neutral-300">
+            <span className="rounded-full bg-neutral-800 px-3 py-1 capitalize">{playlist.status}</span>
+            <span className="rounded-full bg-neutral-800 px-3 py-1">{ownerName(playlist)}</span>
+            <span className="rounded-full bg-neutral-800 px-3 py-1">{selectedIds.size} songs</span>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-neutral-800 bg-black/30 px-4 py-3 text-sm">
+          <p className="text-neutral-500">Cover</p>
+          <p className="mt-1 font-semibold">{playlist.hasCustomCover ? "Custom" : "Auto"}</p>
+        </div>
       </div>
-      <div className="grid grid-cols-[2fr_1.1fr_1fr_auto] items-center gap-4 py-5">
-        <div className="flex items-center gap-3">
-          <span className="text-sm">1</span>
-          <span className="h-10 w-10 rounded bg-gradient-to-br from-orange-400 to-rose-900" />
+
+      <div className="mt-7 overflow-hidden rounded-xl border border-neutral-800 bg-[#0c0c0c]">
+        <div className="flex items-center justify-between border-b border-neutral-800 px-5 py-4">
           <div>
-            <p className="text-lg font-medium">Energy Pulse</p>
-            <p className="text-sm text-neutral-400">Emma Rhodes</p>
+            <h3 className="text-lg font-semibold">Playlist Songs</h3>
+            <p className="text-xs text-neutral-500">Songs currently inside this playlist</p>
           </div>
+          <Music2 className="h-5 w-5 text-[#00E625]" />
         </div>
-        <span>Morning Serenity</span>
-        <span>6 minutes ago</span>
-        <div className="flex items-center gap-4">
-          <span>7:20</span>
-          <MoreHorizontal className="h-4 w-4" />
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-neutral-800 text-left text-xs text-neutral-400">
+                <th className="px-5 py-3">Title</th>
+                <th className="px-5 py-3">Album</th>
+                <th className="px-5 py-3 text-center"><Clock3 className="mx-auto h-4 w-4" /></th>
+                <th className="px-5 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-neutral-800">
+              {currentSongs.length ? (
+                currentSongs.map((song) => (
+	                  <tr key={song._id} className="hover:bg-white/[0.025]">
+	                    <td className="px-5 py-3">
+	                      <div className="flex items-center gap-3">
+	                        <button
+	                          type="button"
+	                          disabled={!song.audioFile}
+	                          onClick={() => togglePlay(song)}
+	                          aria-label={`${playingSongId === song._id ? "Pause" : "Play"} ${song.name}`}
+	                          className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+	                            playingSongId === song._id
+	                              ? "bg-[#00E625] text-black"
+	                              : "border border-neutral-700 bg-neutral-900 text-white hover:border-[#00E625]/60 hover:text-[#00E625]"
+	                          }`}
+	                        >
+	                          {playingSongId === song._id ? (
+	                            <Pause className="h-4 w-4" fill="currentColor" />
+	                          ) : (
+	                            <Play className="h-4 w-4" fill="currentColor" />
+	                          )}
+	                        </button>
+	                        <SongTitle song={song} />
+	                      </div>
+	                    </td>
+                    <td className="px-5 py-3 text-neutral-300">{songAlbum(song)}</td>
+                    <td className="px-5 py-3 text-center text-neutral-300">{formatDuration(song.duration)}</td>
+                    <td className="px-5 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onRemoveSong(song._id)}
+                        disabled={removingSongId === song._id}
+                        className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-rose-500/30 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {removingSongId === song._id ? "Removing..." : "Remove"}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={4} className="py-10 text-center text-neutral-500">
+                    No songs in this playlist yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
-      <h3 className="mt-2 text-2xl font-semibold">
-        Let&apos;s find something for your playlist
-      </h3>
-      <div className="relative mt-5 max-w-md">
-        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search for songs..."
-          className="w-full rounded-full bg-neutral-700 px-10 py-2.5 text-sm outline-none"
-        />
-      </div>
-      <h3 className="mt-7 text-2xl font-semibold">Recommended</h3>
-      <p className="mt-1 text-neutral-500">Based on your listening</p>
-      <div className="mt-4 space-y-3">
-        {filtered.map((song, index) => (
-          <div key={song.name} className="flex items-center gap-3">
-            <span className="w-5 text-sm text-neutral-300">{index + 1}</span>
-            <span
-              className={`h-11 w-11 rounded bg-gradient-to-br ${song.color}`}
+
+      <div className="mt-7 rounded-xl border border-neutral-800 bg-[#0c0c0c] p-5">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h3 className="text-lg font-semibold">Song Library</h3>
+            <p className="text-xs text-neutral-500">Add songs from the library to this playlist</p>
+          </div>
+          <div className="relative w-full max-w-sm">
+            <Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search songs..."
+              className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-sm outline-none focus:border-[#00E625]/50"
             />
-            <div className="min-w-0 flex-1">
-              <p className="text-lg font-medium">{song.name}</p>
-              <p className="text-xs text-neutral-500 sm:hidden">{song.album}</p>
-            </div>
-            <button
-              type="button"
-              disabled={added.includes(song.name)}
-              onClick={() => addSong(song.name)}
-              className="min-w-16 cursor-pointer rounded-full border border-white px-4 py-2 text-sm font-semibold hover:bg-white hover:text-black disabled:cursor-default disabled:border-[#00E625] disabled:text-[#00E625]"
-            >
-              {added.includes(song.name) ? "Added" : "Add"}
-            </button>
           </div>
-        ))}
+        </div>
+
+        {songsError ? (
+          <p className="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">{songsError}</p>
+        ) : null}
+
+        <div className="mt-5 space-y-3">
+          {songsLoading ? (
+            Array.from({ length: 5 }).map((_, index) => (
+              <div key={index} className="h-16 animate-pulse rounded-lg bg-neutral-900" />
+            ))
+          ) : availableSongs.length ? (
+            availableSongs.map((song) => {
+              const inPlaylist = selectedIds.has(song._id);
+              const isWorking = addingSongId === song._id || removingSongId === song._id;
+
+              return (
+                <div key={song._id} className="flex items-center gap-3 rounded-lg border border-neutral-900 bg-[#111] p-3">
+                  <SongTitle song={song} />
+                  <button
+                    type="button"
+                    disabled={isWorking}
+                    onClick={() => (inPlaylist ? onRemoveSong(song._id) : onAddSong(song._id))}
+                    className={`ml-auto inline-flex min-w-24 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${
+                      inPlaylist
+                        ? "border border-neutral-700 text-neutral-200 hover:bg-neutral-800"
+                        : "bg-[#00E625] text-black hover:bg-[#00cc21]"
+                    }`}
+                  >
+                    {inPlaylist ? (
+                      <>
+                        <Trash2 className="h-4 w-4" />
+                        {removingSongId === song._id ? "Removing" : "Remove"}
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-4 w-4" />
+                        {addingSongId === song._id ? "Adding" : "Add"}
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })
+          ) : (
+            <p className="py-10 text-center text-neutral-500">No songs found.</p>
+          )}
+        </div>
       </div>
-      <p className="sr-only">Adding songs to {playlist.name}</p>
+    </section>
+  );
+}
+
+function SongTitle({ song }: { song: PlaylistSong }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      {song.coverImage ? (
+        <img src={song.coverImage} alt={song.name} className="h-11 w-11 rounded-md object-cover" />
+      ) : (
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[#00E625]/10 text-xs font-bold text-[#00E625]">
+          {initials(song.name)}
+        </span>
+      )}
+      <div className="min-w-0">
+        <p className="truncate font-semibold">{song.name}</p>
+        <p className="truncate text-xs text-neutral-500">{songArtists(song)}</p>
+      </div>
     </div>
   );
 }

@@ -39,8 +39,22 @@ export interface SongActivity {
   };
 }
 
+export interface UserActivity {
+  type: "user";
+  _id: string;
+  name: string;
+  email?: string;
+  image: string;
+  createdAt: string;
+  meta: {
+    hasActiveSubscription: boolean;
+    subscriptionStatus: string;
+    planName: string | null;
+  };
+}
+
 export interface ActivityData {
-  activity: SongActivity[];
+  activity: Array<SongActivity | UserActivity>;
   paginationInfo: {
     currentPage: number;
     totalPages: number;

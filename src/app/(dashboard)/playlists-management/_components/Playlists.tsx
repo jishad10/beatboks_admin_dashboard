@@ -1,64 +1,773 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSession } from "next-auth/react";
 import { Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import Pagination from "@/reusable/Pagination";
 import DeleteModal from "@/reusable/DeleteModal";
 import AddPlaylists from "./Addplaylists";
 import EditPlaylists from "./Editplaylists";
 import ViewPlaylists from "./Viewplaylists";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { Playlist, PlaylistFormValues } from "./types";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import type {
+  ApiResponse,
+  Playlist,
+  PlaylistFormValues,
+  PlaylistSong,
+  PlaylistsData,
+  SongsData,
+} from "./types";
 
-const initialPlaylists: Playlist[] = [
-  { id: 1, name: "Late Night Vibes", createdBy: "DJ Shadow", type: "User", songs: 22, created: "2024-05-12", color: "bg-violet-600" },
-  { id: 2, name: "Workout Bangers", createdBy: "fitnessjay", type: "User", songs: 45, created: "2024-04-08", color: "bg-cyan-500" },
-  { id: 3, name: "Morning Coffee", createdBy: "sarah.k", type: "User", songs: 18, created: "2024-03-22", color: "bg-rose-500" },
-  { id: 4, name: "Deep Focus", createdBy: "Beatboks", type: "System", songs: 30, created: "2024-03-01", color: "bg-pink-700" },
-  { id: 5, name: "K-Pop Paradise", createdBy: "kpopfan99", type: "User", songs: 60, created: "2024-02-28", color: "bg-pink-500" },
-  { id: 6, name: "Electronic Pulse", createdBy: "Beatboks", type: "System", songs: 35, created: "2024-02-15", color: "bg-pink-600" },
-  { id: 7, name: "Chill Vibes", createdBy: "Beatboks", type: "System", songs: 50, created: "2024-01-01", color: "bg-pink-500" },
-  { id: 8, name: "Weekend Drive", createdBy: "alex.m", type: "User", songs: 28, created: "2023-12-18", color: "bg-indigo-500" },
-  { id: 9, name: "Acoustic Hours", createdBy: "Beatboks", type: "System", songs: 42, created: "2023-11-04", color: "bg-emerald-500" },
-  { id: 10, name: "Fresh Finds", createdBy: "maya", type: "User", songs: 19, created: "2023-10-22", color: "bg-sky-500" },
-  { id: 11, name: "Coding Flow", createdBy: "Beatboks", type: "System", songs: 38, created: "2023-09-12", color: "bg-purple-500" },
-  { id: 12, name: "Sunday Slowdown", createdBy: "sam", type: "User", songs: 24, created: "2023-08-07", color: "bg-teal-500" },
-];
+function getApiBaseUrl() {
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+  if (!baseUrl) throw new Error("Backend API URL is not configured.");
+  return baseUrl.replace(/\/$/, "");
+}
 
-function initials(name: string) { return name.split(" ").map((word) => word[0]).join("").slice(0, 2).toUpperCase(); }
+function initials(name: string) {
+  return name
+    .split(" ")
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function formatDate(date: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(date));
+}
+
+function playlistSongCount(playlist: Playlist) {
+  return playlist.songs.length;
+}
+
+function ownerId(playlist: Playlist) {
+  if (!playlist.owner) return "";
+  return typeof playlist.owner === "string" ? playlist.owner : playlist.owner._id;
+}
+
+function ownerName(playlist: Playlist) {
+  if (!playlist.owner) return "You";
+  if (typeof playlist.owner === "string") return "You";
+  return playlist.owner.name || "You";
+}
+
+function ownerEmail(playlist: Playlist) {
+  if (!playlist.owner || typeof playlist.owner === "string") return "";
+  return playlist.owner.email || "";
+}
+
+function playlistSongIds(playlist: Playlist) {
+  return playlist.songs.map((song) => (typeof song === "string" ? song : song._id));
+}
+
+function toPlaylistFormData(values: PlaylistFormValues, songIds?: string[]) {
+  const formData = new FormData();
+  formData.append("name", values.name);
+  formData.append("description", values.description || "");
+
+  if (songIds) {
+    formData.append("songs", songIds.join(","));
+  }
+
+  if (values.coverImageFile) {
+    formData.append(
+      "coverImage",
+      values.coverImageFile,
+      values.coverImageFile.name,
+    );
+  }
+
+  return formData;
+}
 
 function Playlists() {
-  const [playlists, setPlaylists] = useState(initialPlaylists);
+  const { data: session } = useSession();
+  const sessionUser = session?.user as { accessToken?: string; id?: string } | undefined;
+  const accessToken = sessionUser?.accessToken;
+  const userId = sessionUser?.id;
+  const queryClient = useQueryClient();
+
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<Playlist | null>(null);
-  const [viewing, setViewing] = useState<Playlist | null>(null);
   const [deleting, setDeleting] = useState<Playlist | null>(null);
-  const limit = 7;
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
+    null,
+  );
+  const [workingSong, setWorkingSong] = useState<{
+    id: string;
+    action: "add" | "remove";
+  } | null>(null);
+  const limit = 10;
 
-  const filtered = useMemo(() => { const query = search.toLowerCase().trim(); return playlists.filter((playlist) => !query || playlist.name.toLowerCase().includes(query) || playlist.createdBy.toLowerCase().includes(query)); }, [playlists, search]);
-  useEffect(() => setPage(1), [search]);
-  const visible = useMemo(() => filtered.slice((page - 1) * limit, page * limit), [filtered, page]);
+  const playlistsQuery = useQuery({
+    queryKey: ["playlists", search],
+    enabled: Boolean(accessToken),
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: "1",
+        limit: "500",
+      });
 
-  const addPlaylist = (values: PlaylistFormValues) => { setPlaylists((current) => [{ id: Date.now(), ...values, createdBy: "Beatboks", type: "System", songs: 0, created: new Date().toISOString().slice(0, 10), color: "bg-violet-600" }, ...current]); setAddOpen(false); setPage(1); };
-  const editPlaylist = (values: PlaylistFormValues) => { if (!editing) return; setPlaylists((current) => current.map((playlist) => playlist.id === editing.id ? { ...playlist, ...values } : playlist)); setEditing(null); };
-  const deletePlaylist = () => { if (!deleting) return; setPlaylists((current) => current.filter((playlist) => playlist.id !== deleting.id)); setDeleting(null); setPage(1); };
-  const songAdded = () => { if (!viewing) return; setPlaylists((current) => current.map((playlist) => playlist.id === viewing.id ? { ...playlist, songs: playlist.songs + 1 } : playlist)); setViewing((current) => current ? { ...current, songs: current.songs + 1 } : current); };
+      if (search.trim()) {
+        params.set("search", search.trim());
+      }
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/playlist/admin/all?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<PlaylistsData> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load playlists.");
+      }
+
+      return data;
+    },
+  });
+
+  const playlistDetailsQuery = useQuery({
+    queryKey: ["playlist", selectedPlaylistId],
+    enabled: Boolean(accessToken && selectedPlaylistId),
+    queryFn: async () => {
+      const response = await fetch(
+        `${getApiBaseUrl()}/playlist/${selectedPlaylistId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Playlist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load playlist.");
+      }
+
+      return data.data;
+    },
+  });
+
+  const songsQuery = useQuery({
+    queryKey: ["songs", "playlist-library"],
+    enabled: Boolean(accessToken && selectedPlaylistId),
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: "1",
+        limit: "100",
+      });
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/song?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<SongsData> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load songs.");
+      }
+
+      return data.data.songs || [];
+    },
+  });
+
+  const createPlaylistMutation = useMutation({
+    mutationFn: async (values: PlaylistFormValues) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/playlist/admin`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: toPlaylistFormData(values),
+      });
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Playlist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to create playlist.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data.message || "Playlist created successfully.");
+      setAddOpen(false);
+      setSelectedPlaylistId(data.data._id);
+      await queryClient.invalidateQueries({ queryKey: ["playlists"] });
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", data.data._id],
+      });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to create playlist.",
+      );
+    },
+  });
+
+  const editPlaylistMutation = useMutation({
+    mutationFn: async ({
+      id,
+      values,
+    }: {
+      id: string;
+      values: PlaylistFormValues;
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/playlist/${id}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: toPlaylistFormData(values),
+      });
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Playlist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to update playlist.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data.message || "Playlist updated successfully.");
+      setEditing(null);
+      await queryClient.invalidateQueries({ queryKey: ["playlists"] });
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", data.data._id],
+      });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to update playlist.",
+      );
+    },
+  });
+
+  const deletePlaylistMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/playlist/${id}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to delete playlist.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Playlist deleted successfully.");
+      const deletedId = deleting?._id;
+      setDeleting(null);
+      if (selectedPlaylistId && deletedId === selectedPlaylistId) {
+        setSelectedPlaylistId(null);
+      }
+      await queryClient.invalidateQueries({ queryKey: ["playlists"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to delete playlist.",
+      );
+    },
+  });
+
+  const addSongMutation = useMutation({
+    mutationFn: async ({
+      playlist,
+      songId,
+    }: {
+      playlist: Playlist;
+      songId: string;
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      setWorkingSong({ id: songId, action: "add" });
+      const nextSongIds = Array.from(new Set([...playlistSongIds(playlist), songId]));
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/playlist/${playlist._id}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: toPlaylistFormData(
+            {
+              name: playlist.name,
+              description: playlist.description || "",
+            },
+            nextSongIds,
+          ),
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Playlist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to add song.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data.message || "Song added to playlist.");
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", data.data._id],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["playlists"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to add song.",
+      );
+    },
+    onSettled: () => {
+      setWorkingSong(null);
+    },
+  });
+
+  const removeSongMutation = useMutation({
+    mutationFn: async ({
+      playlist,
+      songId,
+    }: {
+      playlist: Playlist;
+      songId: string;
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      setWorkingSong({ id: songId, action: "remove" });
+      const nextSongIds = playlistSongIds(playlist).filter((id) => id !== songId);
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/playlist/${playlist._id}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: toPlaylistFormData(
+            {
+              name: playlist.name,
+              description: playlist.description || "",
+            },
+            nextSongIds,
+          ),
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Playlist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to remove song.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data.message || "Song removed from playlist.");
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", data.data._id],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["playlists"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to remove song.",
+      );
+    },
+    onSettled: () => {
+      setWorkingSong(null);
+    },
+  });
+
+  const playlists = useMemo(
+    () => playlistsQuery.data?.data.playlists || [],
+    [playlistsQuery.data?.data.playlists],
+  );
+  const ownPlaylists = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    return playlists.filter((playlist) => {
+      const isOwner = userId ? ownerId(playlist) === userId : true;
+      const matchesSearch =
+        !query ||
+        [playlist.name, playlist.description, ownerName(playlist)]
+          .some((value) => value.toLowerCase().includes(query));
+
+      return isOwner && matchesSearch;
+    });
+  }, [playlists, search, userId]);
+  const visiblePlaylists = useMemo(
+    () => ownPlaylists.slice((page - 1) * limit, page * limit),
+    [ownPlaylists, page],
+  );
+  const totalItems = ownPlaylists.length;
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  if (selectedPlaylistId) {
+    return (
+      <div className="w-full">
+        {playlistDetailsQuery.isLoading ? (
+          <PlaylistDetailsSkeleton />
+        ) : playlistDetailsQuery.error ? (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-rose-300">
+            <button
+              type="button"
+              onClick={() => setSelectedPlaylistId(null)}
+              className="mb-4 cursor-pointer rounded-full border border-rose-400/40 px-4 py-2 text-sm"
+            >
+              Back to playlists
+            </button>
+            <p>
+              {playlistDetailsQuery.error instanceof Error
+                ? playlistDetailsQuery.error.message
+                : "Unable to load playlist."}
+            </p>
+          </div>
+        ) : playlistDetailsQuery.data ? (
+          <ViewPlaylists
+            playlist={playlistDetailsQuery.data}
+            songs={(songsQuery.data || []) as PlaylistSong[]}
+            songsLoading={songsQuery.isLoading}
+            songsError={
+              songsQuery.error instanceof Error
+                ? songsQuery.error.message
+                : undefined
+            }
+            onBack={() => setSelectedPlaylistId(null)}
+            onAddSong={(songId) =>
+              playlistDetailsQuery.data &&
+              addSongMutation.mutate({ playlist: playlistDetailsQuery.data, songId })
+            }
+            onRemoveSong={(songId) =>
+              playlistDetailsQuery.data &&
+              removeSongMutation.mutate({ playlist: playlistDetailsQuery.data, songId })
+            }
+            addingSongId={
+              workingSong?.action === "add" ? workingSong.id : undefined
+            }
+            removingSongId={
+              workingSong?.action === "remove" ? workingSong.id : undefined
+            }
+          />
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <section className="w-full text-white">
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="relative w-full max-w-sm"><Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search songs, artists, albums ..." className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-sm outline-none focus:border-[#00E625]/50" /></div><button type="button" onClick={() => setAddOpen(true)} className="flex cursor-pointer items-center gap-2 self-end rounded-full bg-[#00E625] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#00cc21]"><Plus className="h-[18px] w-[18px]" />Add Playlists</button></div>
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full max-w-sm">
+          <Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search playlists..."
+            className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-sm outline-none placeholder:text-neutral-500 focus:border-[#00E625]/50"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setAddOpen(true)}
+          disabled={!accessToken}
+          className="flex cursor-pointer items-center gap-2 self-end rounded-full bg-[#00E625] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#00cc21] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <Plus className="h-[18px] w-[18px]" />
+          Add Playlist
+        </button>
+      </div>
 
-      <div className="overflow-hidden rounded-xl border border-neutral-700 bg-[#0c0c0c]"><div className="overflow-x-auto"><table className="w-full min-w-[900px] border-collapse text-sm"><thead><tr className="bg-[#00EF011A] text-left text-xs"><th className="px-5 py-4">Cover</th><th className="px-5 py-4">Playlist Name</th><th className="px-5 py-4">Created By</th><th className="px-5 py-4 text-center">Type</th><th className="px-5 py-4 text-center">Songs</th><th className="px-5 py-4 text-center">Created</th><th className="px-5 py-4 text-center">Action</th></tr></thead><tbody className="divide-y divide-neutral-700">{visible.length ? visible.map((playlist) => <tr key={playlist.id} className="hover:bg-white/[0.025]"><td className="px-5 py-3">{playlist.cover ? <img src={playlist.cover} alt={playlist.name} className="h-9 w-9 rounded-lg object-cover" /> : <span className={`flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold ${playlist.color}`}>{initials(playlist.name)}</span>}</td><td className="px-5 py-3 font-medium">{playlist.name}</td><td className="px-5 py-3">{playlist.createdBy}</td><td className="px-5 py-3 text-center">{playlist.type}</td><td className="px-5 py-3 text-center">{playlist.songs}</td><td className="px-5 py-3 text-center">{playlist.created}</td><td className="px-5 py-3"><div className="flex justify-center gap-2"><button type="button" onClick={() => setEditing(playlist)} aria-label={`Edit ${playlist.name}`} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-[#00E625]/10 hover:text-[#00E625]"><Pencil className="h-[18px] w-[18px]" /></button><button type="button" onClick={() => setViewing(playlist)} aria-label={`View ${playlist.name}`} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-white/10"><Eye className="h-[18px] w-[18px]" /></button><button type="button" onClick={() => setDeleting(playlist)} aria-label={`Delete ${playlist.name}`} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-rose-500/10 hover:text-rose-500"><Trash2 className="h-[18px] w-[18px]" /></button></div></td></tr>) : <tr><td colSpan={7} className="py-12 text-center text-neutral-400">No playlists found.</td></tr>}</tbody></table></div></div>
+      <div className="overflow-hidden rounded-xl border border-neutral-700 bg-[#0c0c0c]">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[940px] border-collapse text-sm">
+            <thead>
+              <tr className="bg-[#00EF011A] text-left text-xs">
+                <th className="px-5 py-4">Cover</th>
+                <th className="px-5 py-4">Playlist Name</th>
+                <th className="px-5 py-4">Owner</th>
+                <th className="px-5 py-4 text-center">Type</th>
+                <th className="px-5 py-4 text-center">Songs</th>
+                <th className="px-5 py-4 text-center">Created</th>
+                <th className="px-5 py-4 text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-neutral-700">
+              {playlistsQuery.isLoading ? (
+                <PlaylistRowsSkeleton rows={limit} />
+              ) : playlistsQuery.error ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-rose-400">
+                    {playlistsQuery.error instanceof Error
+                      ? playlistsQuery.error.message
+                      : "Unable to load playlists."}
+                  </td>
+                </tr>
+              ) : visiblePlaylists.length ? (
+                visiblePlaylists.map((playlist) => (
+                  <tr key={playlist._id} className="hover:bg-white/[0.025]">
+                    <td className="px-5 py-3">
+                      {playlist.coverImage ? (
+                        <img
+                          src={playlist.coverImage}
+                          alt={playlist.name}
+                          className="h-11 w-11 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#00E625]/10 text-xs font-bold text-[#00E625]">
+                          {initials(playlist.name)}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPlaylistId(playlist._id)}
+                        className="max-w-[260px] cursor-pointer truncate text-left font-semibold hover:text-[#00E625]"
+                      >
+                        {playlist.name}
+                      </button>
+                      <p className="max-w-[260px] truncate text-xs text-neutral-500">
+                        {playlist.description || "No description"}
+                      </p>
+                    </td>
+                    <td className="px-5 py-3 text-neutral-300">
+                      <p className="font-medium text-white">
+                        {ownerName(playlist)}
+                      </p>
+                      <p className="text-xs text-neutral-500">
+                        {ownerEmail(playlist)}
+                      </p>
+                    </td>
+                    <td className="px-5 py-3 text-center capitalize">
+                      {playlist.ownerType}
+                    </td>
+                    <td className="px-5 py-3 text-center">
+                      {playlistSongCount(playlist)}
+                    </td>
+                    <td className="px-5 py-3 text-center">
+                      {formatDate(playlist.createdAt)}
+                    </td>
+                    <td className="px-5 py-3">
+                      <div className="flex justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlaylistId(playlist._id)}
+                          aria-label={`View ${playlist.name}`}
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-white/10"
+                        >
+                          <Eye className="h-[18px] w-[18px]" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(playlist)}
+                          aria-label={`Edit ${playlist.name}`}
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-[#00E625]/10 hover:text-[#00E625]"
+                        >
+                          <Pencil className="h-[18px] w-[18px]" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleting(playlist)}
+                          aria-label={`Delete ${playlist.name}`}
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-rose-500/10 hover:text-rose-500"
+                        >
+                          <Trash2 className="h-[18px] w-[18px]" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="py-12 text-center text-neutral-400"
+                  >
+                    No playlists found.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-      <Pagination page={page} limit={limit} total={filtered.length} currentCount={visible.length} onPageChange={setPage} />
+      <Pagination
+        page={page}
+        limit={limit}
+        total={totalItems}
+        currentCount={visiblePlaylists.length}
+        onPageChange={setPage}
+        disabled={playlistsQuery.isFetching}
+      />
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}><DialogContent showCloseButton={false} className="border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"><DialogHeader><DialogTitle className="text-2xl">Create Playlist</DialogTitle><DialogDescription className="sr-only">Create a playlist.</DialogDescription></DialogHeader><DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">×</DialogClose><AddPlaylists onCancel={() => setAddOpen(false)} onSubmit={addPlaylist} /></DialogContent></Dialog>
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}><DialogContent showCloseButton={false} className="border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"><DialogHeader><DialogTitle className="text-2xl">Edit Playlist</DialogTitle><DialogDescription className="sr-only">Edit playlist details.</DialogDescription></DialogHeader><DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">×</DialogClose>{editing && <EditPlaylists key={editing.id} playlist={editing} onCancel={() => setEditing(null)} onSubmit={editPlaylist} />}</DialogContent></Dialog>
-      <Dialog open={viewing !== null} onOpenChange={(open) => !open && setViewing(null)}><DialogContent showCloseButton={false} className="max-h-[92vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-3xl"><DialogHeader><DialogTitle className="text-2xl">Add Song</DialogTitle><DialogDescription className="sr-only">View and add songs to this playlist.</DialogDescription></DialogHeader><DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">×</DialogClose>{viewing && <ViewPlaylists playlist={viewing} onSongAdded={songAdded} />}</DialogContent></Dialog>
-      <DeleteModal open={deleting !== null} onClose={() => setDeleting(null)} onConfirm={deletePlaylist} title="Delete Playlist" description={`Are you sure you want to delete ${deleting?.name || "this playlist"}? This action cannot be undone.`} />
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent
+          showCloseButton={false}
+          className="border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-2xl">Create Playlist</DialogTitle>
+            <DialogDescription className="sr-only">
+              Create a playlist.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">
+            x
+          </DialogClose>
+          <AddPlaylists
+            onCancel={() => setAddOpen(false)}
+            onSubmit={(values) => createPlaylistMutation.mutate(values)}
+            isSubmitting={createPlaylistMutation.isPending}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={editing !== null}
+        onOpenChange={(open) => !open && setEditing(null)}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-2xl">Edit Playlist</DialogTitle>
+            <DialogDescription className="sr-only">
+              Edit playlist details.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">
+            x
+          </DialogClose>
+          {editing && (
+            <EditPlaylists
+              key={editing._id}
+              playlist={editing}
+              onCancel={() => setEditing(null)}
+              onSubmit={(values) =>
+                editPlaylistMutation.mutate({ id: editing._id, values })
+              }
+              isSubmitting={editPlaylistMutation.isPending}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <DeleteModal
+        open={deleting !== null}
+        onClose={() => {
+          if (!deletePlaylistMutation.isPending) setDeleting(null);
+        }}
+        onConfirm={() =>
+          deleting && deletePlaylistMutation.mutate(deleting._id)
+        }
+        title="Delete Playlist"
+        description={`Are you sure you want to delete ${deleting?.name || "this playlist"}? This action cannot be undone.`}
+      />
     </section>
+  );
+}
+
+function PlaylistRowsSkeleton({ rows }: { rows: number }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, index) => (
+        <tr key={index}>
+          <td className="px-5 py-3">
+            <div className="h-11 w-11 animate-pulse rounded-lg bg-neutral-800" />
+          </td>
+          <td className="px-5 py-3">
+            <div className="h-4 w-40 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-3">
+            <div className="h-4 w-32 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-3">
+            <div className="mx-auto h-4 w-16 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-3">
+            <div className="mx-auto h-4 w-8 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-3">
+            <div className="mx-auto h-4 w-24 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-3">
+            <div className="mx-auto h-9 w-28 animate-pulse rounded-md bg-neutral-800" />
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
+function PlaylistDetailsSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="h-10 w-40 animate-pulse rounded-full bg-neutral-900" />
+      <div className="h-56 animate-pulse rounded-xl bg-neutral-900" />
+      <div className="h-72 animate-pulse rounded-xl bg-neutral-900" />
+      <div className="h-96 animate-pulse rounded-xl bg-neutral-900" />
+    </div>
   );
 }
 
