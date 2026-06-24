@@ -1,11 +1,16 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSession } from "next-auth/react";
+import { Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
 import Pagination from "@/reusable/Pagination";
 import DeleteModal from "@/reusable/DeleteModal";
 import AddSongs from "./AddSongs";
+import BulkEditSongs from "./BulkEditSongs";
 import EditSongs from "./EditSongs";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -21,231 +26,542 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { Song, SongFormValues } from "./types";
+import type {
+  ApiResponse,
+  NamedRef,
+  SelectOptions,
+  Song,
+  SongFormValues,
+  SongsData,
+} from "./types";
 
-const initialSongs: Song[] = [
-  {
-    id: 1,
-    name: "Midnight Calm",
-    artist: "The Neon Wolves",
-    album: "City Lights",
-    duration: "3:42",
-    genre: "Indie Pop",
-    active: true,
-    color: "bg-violet-600",
-  },
-  {
-    id: 2,
-    name: "Solar Flare",
-    artist: "Astral Keys",
-    album: "Cosmic Journey",
-    duration: "4:15",
-    genre: "Electronic",
-    active: true,
-    color: "bg-cyan-500",
-  },
-  {
-    id: 3,
-    name: "Rainy Seoul",
-    artist: "Kim Joon",
-    album: "Seoul Stories",
-    duration: "3:58",
-    genre: "K-Pop",
-    active: true,
-    color: "bg-rose-500",
-  },
-  {
-    id: 4,
-    name: "Golden Hour",
-    artist: "Luna Waves",
-    album: "Sunsets",
-    duration: "4:02",
-    genre: "Chillwave",
-    active: false,
-    color: "bg-pink-500",
-  },
-  {
-    id: 5,
-    name: "Electric Feel",
-    artist: "Synthwave Riders",
-    album: "Neon Dreams",
-    duration: "3:31",
-    genre: "Synthwave",
-    active: true,
-    color: "bg-pink-500",
-  },
-  {
-    id: 6,
-    name: "Wanderlust",
-    artist: "The Neon Wolves",
-    album: "City Lights",
-    duration: "5:08",
-    genre: "Indie Pop",
-    active: true,
-    color: "bg-pink-500",
-  },
-  {
-    id: 7,
-    name: "Blue Horizon",
-    artist: "Ocean Drift",
-    album: "Deep Waters",
-    duration: "4:44",
-    genre: "Ambient",
-    active: true,
-    color: "bg-pink-500",
-  },
-  {
-    id: 8,
-    name: "Fire & Ice",
-    artist: "Astral Keys",
-    album: "Elements",
-    duration: "3:22",
-    genre: "Electronic",
-    active: false,
-    color: "bg-pink-500",
-  },
-  {
-    id: 9,
-    name: "Tokyo Nights",
-    artist: "Neon Geisha",
-    album: "Akihabara",
-    duration: "4:11",
-    genre: "J-Pop",
-    active: true,
-    color: "bg-amber-500",
-  },
-  {
-    id: 10,
-    name: "Distant Stars",
-    artist: "Astral Keys",
-    album: "Cosmic Journey",
-    duration: "3:49",
-    genre: "Electronic",
-    active: true,
-    color: "bg-indigo-500",
-  },
-  {
-    id: 11,
-    name: "Soft Static",
-    artist: "Luna Waves",
-    album: "Sunsets",
-    duration: "4:27",
-    genre: "Chillwave",
-    active: true,
-    color: "bg-fuchsia-500",
-  },
-  {
-    id: 12,
-    name: "Night Train",
-    artist: "Kim Joon",
-    album: "Seoul Stories",
-    duration: "3:36",
-    genre: "K-Pop",
-    active: false,
-    color: "bg-teal-500",
-  },
-];
+interface OptionsData {
+  artists?: NamedRef[];
+  albums?: NamedRef[];
+  genres?: NamedRef[];
+  tags?: NamedRef[];
+}
+
+type AddMode = "single" | "bulk";
+
+function getApiBaseUrl() {
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+  if (!baseUrl) throw new Error("Backend API URL is not configured.");
+  return baseUrl.replace(/\/$/, "");
+}
+
+function authHeaders(accessToken?: string): HeadersInit {
+  return accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+}
+
+function names(items: NamedRef[] = []) {
+  return items.map((item) => item.name).join(", ") || "-";
+}
+
+function initials(name: string) {
+  return name
+    .split(" ")
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function formatDuration(seconds?: number) {
+  if (!seconds || seconds < 1) return "0:00";
+  const minutes = Math.floor(seconds / 60);
+  const remaining = Math.floor(seconds % 60);
+  return `${minutes}:${String(remaining).padStart(2, "0")}`;
+}
+
+function appendIds(formData: FormData, key: string, values: string[]) {
+  values.forEach((value) => formData.append(key, value));
+}
+
+function buildSongFormData(values: SongFormValues, includeName: boolean) {
+  const formData = new FormData();
+  if (includeName && values.name) formData.append("name", values.name);
+  appendIds(formData, "artists", values.artistIds);
+  appendIds(formData, "albums", values.albumIds);
+  appendIds(formData, "genres", values.genreIds);
+  appendIds(formData, "tags", values.tagIds);
+  if (values.status) formData.append("status", values.status);
+  if (values.coverImageFile)
+    formData.append("coverImage", values.coverImageFile);
+  return formData;
+}
+
+function SongTableSkeleton({ rows = 8 }: { rows?: number }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, index) => (
+        <tr key={index}>
+          <td className="px-5 py-[18px]">
+            <div className="h-4 w-4 animate-pulse rounded bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="h-9 w-9 animate-pulse rounded-lg bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="h-4 w-44 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="h-4 w-32 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="h-4 w-28 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="mx-auto h-4 w-12 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="mx-auto h-4 w-24 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="mx-auto h-8 w-24 animate-pulse rounded-full bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
+            <div className="mx-auto flex justify-center gap-2">
+              <div className="h-9 w-9 animate-pulse rounded-md bg-neutral-800" />
+              <div className="h-6 w-11 animate-pulse rounded-full bg-neutral-800" />
+              <div className="h-9 w-9 animate-pulse rounded-md bg-neutral-800" />
+            </div>
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
+async function fetchOptions(path: string, accessToken?: string) {
+  const response = await fetch(`${getApiBaseUrl()}${path}?limit=200`, {
+    headers: authHeaders(accessToken),
+  });
+  const data = (await response
+    .json()
+    .catch(() => null)) as ApiResponse<OptionsData> | null;
+
+  if (!response.ok || data?.success === false || !data?.data) {
+    throw new Error(data?.message || "Unable to load options.");
+  }
+
+  return data.data;
+}
 
 function SongList() {
-  const [songs, setSongs] = useState(initialSongs);
+  const { data: session } = useSession();
+  const accessToken = (session?.user as { accessToken?: string } | undefined)
+    ?.accessToken;
+  const queryClient = useQueryClient();
+
   const [search, setSearch] = useState("");
   const [artistFilter, setArtistFilter] = useState("all");
   const [albumFilter, setAlbumFilter] = useState("all");
   const [page, setPage] = useState(1);
-  const [addOpen, setAddOpen] = useState(false);
+  const [limit, setLimit] = useState(10);
+  const [addMode, setAddMode] = useState<AddMode | null>(null);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [selectedSongIds, setSelectedSongIds] = useState<string[]>([]);
   const [editing, setEditing] = useState<Song | null>(null);
   const [deleting, setDeleting] = useState<Song | null>(null);
-  const limit = 9;
 
-  const artists = useMemo(
-    () => Array.from(new Set(songs.map((song) => song.artist))),
-    [songs],
-  );
-  const albums = useMemo(
-    () => Array.from(new Set(songs.map((song) => song.album))),
-    [songs],
-  );
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return songs.filter(
-      (song) =>
-        (!query ||
-          [song.name, song.artist, song.album].some((value) =>
-            value.toLowerCase().includes(query),
-          )) &&
-        (artistFilter === "all" || song.artist === artistFilter) &&
-        (albumFilter === "all" || song.album === albumFilter),
-    );
-  }, [songs, search, artistFilter, albumFilter]);
+  const optionsQuery = useQuery({
+    queryKey: ["song-form-options", accessToken],
+    enabled: Boolean(accessToken),
+    queryFn: async () => {
+      const [artistData, albumData, genreData, tagData] = await Promise.all([
+        fetchOptions("/artist", accessToken),
+        fetchOptions("/album", accessToken),
+        fetchOptions("/genre", accessToken),
+        fetchOptions("/tag", accessToken),
+      ]);
 
-  useEffect(() => setPage(1), [search, artistFilter, albumFilter]);
-  const visible = useMemo(
-    () => filtered.slice((page - 1) * limit, page * limit),
-    [filtered, page],
-  );
+      return {
+        artists: artistData.artists || [],
+        albums: albumData.albums || [],
+        genres: genreData.genres || [],
+        tags: tagData.tags || [],
+      } satisfies SelectOptions;
+    },
+  });
 
-  const addSong = (values: SongFormValues) => {
-    setSongs((current) => [
-      {
-        id: Date.now(),
-        ...values,
-        duration: "0:00",
-        active: true,
-        color: "bg-violet-600",
-      },
-      ...current,
-    ]);
-    setPage(1);
-    setAddOpen(false);
+  const songsQuery = useQuery({
+    queryKey: ["songs", page, limit, search, artistFilter, albumFilter],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(limit),
+      });
+
+      if (search.trim()) params.set("search", search.trim());
+      if (artistFilter !== "all") params.set("artist", artistFilter);
+      if (albumFilter !== "all") params.set("album", albumFilter);
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/song?${params.toString()}`,
+        {
+          headers: authHeaders(accessToken),
+        },
+      );
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<SongsData> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load songs.");
+      }
+
+      return data;
+    },
+  });
+
+  const addSongMutation = useMutation({
+    mutationFn: async ({
+      mode,
+      values,
+    }: {
+      mode: AddMode;
+      values: SongFormValues;
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      if (mode === "single" && !values.name?.trim()) {
+        throw new Error("Song name is required.");
+      }
+      if (mode === "single" && !values.audioFile) {
+        throw new Error("Audio file is required.");
+      }
+      if (mode === "bulk" && !values.audioFiles?.length) {
+        throw new Error("At least one audio file is required.");
+      }
+
+      const formData = buildSongFormData(values, mode === "single");
+      if (mode === "single" && values.audioFile) {
+        formData.append("audioFile", values.audioFile);
+      }
+      if (mode === "bulk") {
+        values.audioFiles?.forEach((file) =>
+          formData.append("audioFiles", file),
+        );
+      }
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/song${mode === "bulk" ? "/bulk-upload" : ""}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: formData,
+        },
+      );
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to save song.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data, variables) => {
+      toast.success(data?.message || "Song saved successfully.");
+      setAddMode(null);
+      setPage(1);
+      await queryClient.invalidateQueries({ queryKey: ["songs"] });
+      await queryClient.refetchQueries({ queryKey: ["songs"] });
+
+      if (variables.mode === "bulk") {
+        [1500, 3500, 6500].forEach((delay) => {
+          window.setTimeout(() => {
+            queryClient.refetchQueries({ queryKey: ["songs"] });
+          }, delay);
+        });
+      }
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to save song.",
+      );
+    },
+  });
+
+  const editSongMutation = useMutation({
+    mutationFn: async ({
+      song,
+      values,
+    }: {
+      song: Song;
+      values: SongFormValues;
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      if (!values.name?.trim()) throw new Error("Song name is required.");
+
+      const formData = buildSongFormData(values, true);
+      const response = await fetch(`${getApiBaseUrl()}/song/${song._id}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: formData,
+      });
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to update song.");
+      }
+
+      if (values.audioFile) {
+        const audioData = new FormData();
+        audioData.append("audioFile", values.audioFile);
+        const audioResponse = await fetch(
+          `${getApiBaseUrl()}/song/${song._id}/audio`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: audioData,
+          },
+        );
+        const audioPayload = (await audioResponse
+          .json()
+          .catch(() => null)) as ApiResponse<unknown> | null;
+
+        if (!audioResponse.ok || audioPayload?.success === false) {
+          throw new Error(
+            audioPayload?.message ||
+              "Song updated, but audio replacement failed.",
+          );
+        }
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Song updated successfully.");
+      setEditing(null);
+      await queryClient.invalidateQueries({ queryKey: ["songs"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to update song.",
+      );
+    },
+  });
+
+  const bulkUpdateMutation = useMutation({
+    mutationFn: async (values: SongFormValues) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      if (!selectedVisibleSongIds.length)
+        throw new Error("Please select songs first.");
+
+      const hasBulkUpdate =
+        values.artistIds.length ||
+        values.albumIds.length ||
+        values.genreIds.length ||
+        values.tagIds.length ||
+        values.status ||
+        values.coverImageFile;
+
+      if (!hasBulkUpdate) {
+        throw new Error("Please choose at least one field to update.");
+      }
+
+      const formData = new FormData();
+      appendIds(formData, "songIds", selectedVisibleSongIds);
+      appendIds(formData, "artists", values.artistIds);
+      appendIds(formData, "albums", values.albumIds);
+      appendIds(formData, "genres", values.genreIds);
+      appendIds(formData, "tags", values.tagIds);
+      if (values.status) formData.append("status", values.status);
+      if (values.coverImageFile) {
+        formData.append("coverImage", values.coverImageFile);
+      }
+
+      const response = await fetch(`${getApiBaseUrl()}/song/bulk-update`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: formData,
+      });
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to update selected songs.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Selected songs updated successfully.");
+      setBulkEditOpen(false);
+      setSelectedSongIds([]);
+      await queryClient.invalidateQueries({ queryKey: ["songs"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to update selected songs.",
+      );
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: async (song: Song) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      const formData = new FormData();
+      formData.append(
+        "status",
+        song.status === "active" ? "inactive" : "active",
+      );
+
+      const response = await fetch(`${getApiBaseUrl()}/song/${song._id}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: formData,
+      });
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to update song status.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Song status updated successfully.");
+      await queryClient.invalidateQueries({ queryKey: ["songs"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to update song status.",
+      );
+    },
+  });
+
+  const deleteSongMutation = useMutation({
+    mutationFn: async (songId: string) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/song/${songId}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to delete song.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Song deleted successfully.");
+      setDeleting(null);
+      await queryClient.invalidateQueries({ queryKey: ["songs"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to delete song.",
+      );
+    },
+  });
+
+  const songs = useMemo(
+    () => songsQuery.data?.data.songs || [],
+    [songsQuery.data?.data.songs],
+  );
+  const totalItems =
+    songsQuery.data?.data.paginationInfo?.totalData ??
+    songsQuery.data?.meta?.total ??
+    songs.length;
+  const options = optionsQuery.data || {
+    artists: [],
+    albums: [],
+    genres: [],
+    tags: [],
   };
-  const editSong = (values: SongFormValues) => {
-    if (!editing) return;
-    setSongs((current) =>
-      current.map((song) =>
-        song.id === editing.id ? { ...song, ...values } : song,
-      ),
+  const visibleSongIds = useMemo(() => songs.map((song) => song._id), [songs]);
+  const selectedVisibleSongIds = visibleSongIds.filter((id) =>
+    selectedSongIds.includes(id),
+  );
+  const selectedVisibleCount = selectedVisibleSongIds.length;
+  const allVisibleSelected =
+    visibleSongIds.length > 0 && selectedVisibleCount === visibleSongIds.length;
+  const someVisibleSelected =
+    selectedVisibleCount > 0 && selectedVisibleCount < visibleSongIds.length;
+
+  const toggleSongSelection = (songId: string) => {
+    setSelectedSongIds((current) =>
+      current.includes(songId)
+        ? current.filter((id) => id !== songId)
+        : [...current, songId],
     );
-    setEditing(null);
   };
-  const deleteSong = () => {
-    if (!deleting) return;
-    setSongs((current) => current.filter((song) => song.id !== deleting.id));
-    setDeleting(null);
-    setPage(1);
+
+  const toggleVisibleSelection = () => {
+    setSelectedSongIds((current) => {
+      if (allVisibleSelected) {
+        return current.filter((id) => !visibleSongIds.includes(id));
+      }
+
+      return Array.from(new Set([...current, ...visibleSongIds]));
+    });
   };
-  const toggleSong = (id: number) =>
-    setSongs((current) =>
-      current.map((song) =>
-        song.id === id ? { ...song, active: !song.active } : song,
-      ),
+
+  useEffect(() => setPage(1), [search, artistFilter, albumFilter, limit]);
+
+  useEffect(() => {
+    setSelectedSongIds((current) =>
+      current.filter((id) => visibleSongIds.includes(id)),
     );
+  }, [visibleSongIds]);
 
   return (
     <section className="w-full text-white">
       <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex flex-1 flex-col gap-3 sm:flex-row">
-          <div className="relative w-full sm:max-w-sm">
+        <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative w-full sm:w-[280px] xl:w-[340px]">
             <Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
             <input
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search songs, artists, albums ..."
+              placeholder="Search songs..."
+              aria-label="Search songs"
               className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-sm outline-none focus:border-[#00E625]/50"
             />
           </div>
+
           <Select value={artistFilter} onValueChange={setArtistFilter}>
             <SelectTrigger
               aria-label="Filter songs by artist"
-              className="h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none sm:w-52"
+              className="!h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none sm:w-40"
             >
               <SelectValue placeholder="All Artists" />
             </SelectTrigger>
             <SelectContent className="border-neutral-700 bg-[#191919] text-neutral-200">
               <SelectItem value="all">All Artists</SelectItem>
-              {artists.map((artist) => (
-                <SelectItem key={artist} value={artist}>
-                  {artist}
+              {options.artists.map((artist) => (
+                <SelectItem key={artist._id} value={artist._id}>
+                  {artist.name}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -254,35 +570,102 @@ function SongList() {
           <Select value={albumFilter} onValueChange={setAlbumFilter}>
             <SelectTrigger
               aria-label="Filter songs by album"
-              className="h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none sm:w-52"
+              className="!h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none sm:w-40"
             >
               <SelectValue placeholder="All Albums" />
             </SelectTrigger>
             <SelectContent className="border-neutral-700 bg-[#191919] text-neutral-200">
               <SelectItem value="all">All Albums</SelectItem>
-              {albums.map((album) => (
-                <SelectItem key={album} value={album}>
-                  {album}
+              {options.albums.map((album) => (
+                <SelectItem key={album._id} value={album._id}>
+                  {album.name}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+
+          <Select
+            value={String(limit)}
+            onValueChange={(value) => {
+              setLimit(Number(value));
+              setPage(1);
+            }}
+          >
+            <SelectTrigger
+              aria-label="Songs per page"
+              className="!h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none sm:w-32"
+            >
+              <SelectValue placeholder="Show" />
+            </SelectTrigger>
+            <SelectContent className="border-neutral-700 bg-[#191919] text-neutral-200">
+              <SelectItem value="10">Show 10</SelectItem>
+              <SelectItem value="20">Show 20</SelectItem>
+              <SelectItem value="50">Show 50</SelectItem>
+              <SelectItem value="100">Show 100</SelectItem>
+              <SelectItem value="200">Show 200</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="flex cursor-pointer items-center gap-2 self-end rounded-full bg-[#00E625] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#00cc21]"
-        >
-          <Plus className="h-[18px] w-[18px]" />
-          Add Song
-        </button>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:self-end xl:self-auto">
+          <button
+            type="button"
+            onClick={() => setAddMode("single")}
+            disabled={!accessToken}
+            className="flex cursor-pointer items-center justify-center gap-2 rounded-full bg-[#00E625] px-5 py-2.5 text-sm font-bold text-black hover:bg-[#00cc21] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Plus className="h-[18px] w-[18px]" />
+            Add Song
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddMode("bulk")}
+            disabled={!accessToken}
+            className="flex cursor-pointer items-center justify-center gap-2 rounded-full border border-[#00E625] px-5 py-2.5 text-sm font-bold text-[#00E625] hover:bg-[#00E625]/10 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Upload className="h-[18px] w-[18px]" />
+            Bulk Add Song
+          </button>
+          <button
+            type="button"
+            onClick={() => setBulkEditOpen(true)}
+            disabled={!accessToken || !selectedVisibleCount}
+            className="flex cursor-pointer items-center justify-center gap-2 rounded-full border border-neutral-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Pencil className="h-[18px] w-[18px]" />
+            Bulk Edit
+            {selectedVisibleCount ? ` (${selectedVisibleCount})` : ""}
+          </button>
+        </div>
       </div>
+
+      {optionsQuery.error ? (
+        <p className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+          {optionsQuery.error instanceof Error
+            ? optionsQuery.error.message
+            : "Some filter options could not be loaded."}
+        </p>
+      ) : null}
 
       <div className="overflow-hidden rounded-xl border border-neutral-700 bg-[#0c0c0c]">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1050px] border-collapse text-sm">
+          <table className="w-full min-w-[1120px] border-collapse text-sm">
             <thead>
               <tr className="bg-[#00EF011A] text-left text-xs font-semibold">
+                <th className="px-5 py-4">
+                  <Checkbox
+                    checked={
+                      allVisibleSelected
+                        ? true
+                        : someVisibleSelected
+                          ? "indeterminate"
+                          : false
+                    }
+                    onCheckedChange={toggleVisibleSelection}
+                    aria-label="Select all visible songs"
+                    className="border-neutral-500 data-[state=checked]:border-[#00E625] data-[state=checked]:bg-[#00E625] data-[state=checked]:text-black"
+                  />
+                </th>
                 <th className="px-5 py-4">Cover</th>
                 <th className="px-5 py-4">Song Name</th>
                 <th className="px-5 py-4">Artist</th>
@@ -294,75 +677,113 @@ function SongList() {
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-700">
-              {visible.length ? (
-                visible.map((song) => (
-                  <tr key={song.id} className="hover:bg-white/[0.025]">
-                    <td className="px-5 py-3">
-                      {song.cover ? (
-                        <img
-                          src={song.cover}
-                          alt={song.name}
-                          className="h-9 w-9 rounded-lg object-cover"
+              {songsQuery.isLoading ? (
+                <SongTableSkeleton rows={limit} />
+              ) : songsQuery.error ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-rose-400">
+                    {songsQuery.error instanceof Error
+                      ? songsQuery.error.message
+                      : "Unable to load songs."}
+                  </td>
+                </tr>
+              ) : songs.length ? (
+                songs.map((song) => {
+                  const isActive = song.status === "active";
+                  const statusBusy = statusMutation.isPending;
+
+                  return (
+                    <tr key={song._id} className="hover:bg-white/[0.025]">
+                      <td className="px-5 py-3">
+                        <Checkbox
+                          checked={selectedSongIds.includes(song._id)}
+                          onCheckedChange={() => toggleSongSelection(song._id)}
+                          aria-label={`Select ${song.name}`}
+                          className="border-neutral-500 data-[state=checked]:border-[#00E625] data-[state=checked]:bg-[#00E625] data-[state=checked]:text-black"
                         />
-                      ) : (
-                        <span
-                          className={`flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold ${song.color}`}
-                        >
-                          CL
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3 font-medium">{song.name}</td>
-                    <td className="px-5 py-3">{song.artist}</td>
-                    <td className="px-5 py-3">{song.album || "—"}</td>
-                    <td className="px-5 py-3 text-center">{song.duration}</td>
-                    <td className="px-5 py-3 text-center">
-                      {song.genre || "—"}
-                    </td>
-                    <td className="px-5 py-3 text-center">
-                      <span
-                        className={`inline-flex min-w-28 justify-center rounded-full border px-5 py-2 font-semibold ${song.active ? "border-[#00E625] text-[#00E625]" : "border-neutral-500 bg-neutral-700/50 text-neutral-400"}`}
-                      >
-                        {song.active ? "Active" : "Inactive"}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3">
-                      <div className="flex items-center justify-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditing(song)}
-                          aria-label={`Edit ${song.name}`}
-                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-[#00E625]/10 hover:text-[#00E625]"
-                        >
-                          <Pencil className="h-[18px] w-[18px]" />
-                        </button>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={song.active}
-                          onClick={() => toggleSong(song.id)}
-                          className={`relative h-6 w-11 cursor-pointer rounded-full transition ${song.active ? "bg-emerald-500" : "bg-neutral-600"}`}
-                        >
-                          <span
-                            className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${song.active ? "left-6" : "left-1"}`}
+                      </td>
+                      <td className="px-5 py-3">
+                        {song.coverImage ? (
+                          <img
+                            src={song.coverImage}
+                            alt={song.name}
+                            className="h-9 w-9 rounded-lg object-cover"
                           />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleting(song)}
-                          aria-label={`Delete ${song.name}`}
-                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-rose-500/10 hover:text-rose-500"
+                        ) : (
+                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold">
+                            {initials(song.name)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="max-w-[260px] px-5 py-3 font-medium">
+                        <span className="block truncate" title={song.name}>
+                          {song.name}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3">{names(song.artists)}</td>
+                      <td className="px-5 py-3">{names(song.albums)}</td>
+                      <td className="px-5 py-3 text-center">
+                        {formatDuration(song.duration)}
+                      </td>
+                      <td className="px-5 py-3 text-center">
+                        {names(song.genres)}
+                      </td>
+                      <td className="px-5 py-3 text-center">
+                        <span
+                          className={`inline-flex min-w-28 justify-center rounded-full border px-5 py-2 font-semibold ${
+                            isActive
+                              ? "border-[#00E625] text-[#00E625]"
+                              : "border-neutral-500 bg-neutral-700/50 text-neutral-400"
+                          }`}
                         >
-                          <Trash2 className="h-[18px] w-[18px]" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          {isActive ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditing(song)}
+                            disabled={!accessToken}
+                            aria-label={`Edit ${song.name}`}
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-[#00E625]/10 hover:text-[#00E625] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Pencil className="h-[18px] w-[18px]" />
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isActive}
+                            disabled={!accessToken || statusBusy}
+                            onClick={() => statusMutation.mutate(song)}
+                            className={`relative h-6 w-11 cursor-pointer rounded-full transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                              isActive ? "bg-emerald-500" : "bg-neutral-600"
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
+                                isActive ? "left-6" : "left-1"
+                              }`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleting(song)}
+                            disabled={!accessToken}
+                            aria-label={`Delete ${song.name}`}
+                            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md hover:bg-rose-500/10 hover:text-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Trash2 className="h-[18px] w-[18px]" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="py-12 text-center text-neutral-400"
                   >
                     No songs found.
@@ -377,35 +798,58 @@ function SongList() {
       <Pagination
         page={page}
         limit={limit}
-        total={filtered.length}
-        currentCount={visible.length}
+        total={totalItems}
+        currentCount={songs.length}
         onPageChange={setPage}
+        disabled={songsQuery.isFetching}
       />
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+      <Dialog
+        open={addMode !== null}
+        onOpenChange={(open) => !open && setAddMode(null)}
+      >
         <DialogContent
           showCloseButton={false}
           className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
         >
           <DialogHeader>
-            <DialogTitle className="text-2xl">Add New Song</DialogTitle>
+            <DialogTitle className="text-2xl">
+              {addMode === "bulk" ? "Bulk Add Songs" : "Add New Song"}
+            </DialogTitle>
             <DialogDescription className="sr-only">
-              Upload and create a song.
+              {addMode === "bulk"
+                ? "Upload multiple songs."
+                : "Upload and create a song."}
             </DialogDescription>
           </DialogHeader>
-          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">
-            ×
+          <DialogClose
+            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black"
+            aria-label="Close add song dialog"
+          >
+            x
           </DialogClose>
-          <AddSongs onCancel={() => setAddOpen(false)} onSubmit={addSong} />
+          {addMode ? (
+            <AddSongs
+              mode={addMode}
+              options={options}
+              loadingOptions={optionsQuery.isLoading}
+              isSubmitting={addSongMutation.isPending}
+              onCancel={() => setAddMode(null)}
+              onSubmit={(values) =>
+                addSongMutation.mutate({ mode: addMode, values })
+              }
+            />
+          ) : null}
         </DialogContent>
       </Dialog>
+
       <Dialog
         open={editing !== null}
         onOpenChange={(open) => !open && setEditing(null)}
       >
         <DialogContent
           showCloseButton={false}
-          className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+          className="max-h-[94vh] lg:max-w-3xl overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl"
         >
           <DialogHeader>
             <DialogTitle className="text-2xl">Edit Song</DialogTitle>
@@ -413,23 +857,63 @@ function SongList() {
               Update song details.
             </DialogDescription>
           </DialogHeader>
-          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black">
-            ×
+          <DialogClose
+            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black"
+            aria-label="Close edit song dialog"
+          >
+            x
           </DialogClose>
-          {editing && (
+          {editing ? (
             <EditSongs
-              key={editing.id}
+              key={editing._id}
               song={editing}
+              options={options}
+              loadingOptions={optionsQuery.isLoading}
+              isSubmitting={editSongMutation.isPending}
               onCancel={() => setEditing(null)}
-              onSubmit={editSong}
+              onSubmit={(values) =>
+                editSongMutation.mutate({ song: editing, values })
+              }
             />
-          )}
+          ) : null}
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={bulkEditOpen}
+        onOpenChange={(open) => !open && setBulkEditOpen(false)}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl lg:max-w-3xl"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-2xl">Bulk Edit Songs</DialogTitle>
+            <DialogDescription className="sr-only">
+              Update selected songs together.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogClose
+            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black"
+            aria-label="Close bulk edit song dialog"
+          >
+            x
+          </DialogClose>
+          <BulkEditSongs
+            selectedCount={selectedVisibleCount}
+            options={options}
+            loadingOptions={optionsQuery.isLoading}
+            isSubmitting={bulkUpdateMutation.isPending}
+            onCancel={() => setBulkEditOpen(false)}
+            onSubmit={(values) => bulkUpdateMutation.mutate(values)}
+          />
+        </DialogContent>
+      </Dialog>
+
       <DeleteModal
         open={deleting !== null}
         onClose={() => setDeleting(null)}
-        onConfirm={deleteSong}
+        onConfirm={() => deleting && deleteSongMutation.mutate(deleting._id)}
         title="Delete Song"
         description={`Are you sure you want to delete ${deleting?.name || "this song"}? This action cannot be undone.`}
       />

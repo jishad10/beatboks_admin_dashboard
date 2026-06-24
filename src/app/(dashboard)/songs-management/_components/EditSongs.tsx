@@ -2,38 +2,63 @@
 
 import React, { ChangeEvent, FormEvent, useState } from "react";
 import { Check, Music, Upload, X } from "lucide-react";
-import {
-  albumOptions,
-  artistOptions,
-  genreOptions,
-  type Song,
-  type SongFormValues,
-} from "./types";
+import { MultiSelectField } from "./AddSongs";
+import type { SelectOptions, Song, SongFormValues } from "./types";
 
 interface EditSongsProps {
   song: Song;
+  options: SelectOptions;
+  loadingOptions?: boolean;
+  isSubmitting?: boolean;
   onCancel: () => void;
   onSubmit: (values: SongFormValues) => void;
 }
 
-function EditSongs({ song, onCancel, onSubmit }: EditSongsProps) {
+function ids(items: Array<{ _id: string }>) {
+  return items.map((item) => item._id);
+}
+
+function EditSongs({
+  song,
+  options,
+  loadingOptions = false,
+  isSubmitting = false,
+  onCancel,
+  onSubmit,
+}: EditSongsProps) {
   const [name, setName] = useState(song.name);
-  const [artist, setArtist] = useState(song.artist);
-  const [album, setAlbum] = useState(song.album);
-  const [genre, setGenre] = useState(song.genre);
-  const [audioName, setAudioName] = useState(song.audioName);
-  const [cover, setCover] = useState(song.cover);
+  const [artistIds, setArtistIds] = useState<string[]>(ids(song.artists || []));
+  const [albumIds, setAlbumIds] = useState<string[]>(ids(song.albums || []));
+  const [genreIds, setGenreIds] = useState<string[]>(ids(song.genres || []));
+  const [tagIds, setTagIds] = useState<string[]>(ids(song.tags || []));
+  const [audioFile, setAudioFile] = useState<File>();
+  const [coverFile, setCoverFile] = useState<File>();
+  const [coverPreview, setCoverPreview] = useState(song.coverImage || "");
+
+  const disabled = isSubmitting || loadingOptions;
 
   const handleCover = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    setCoverFile(file);
     const reader = new FileReader();
-    reader.onloadend = () => setCover(reader.result as string);
+    reader.onloadend = () => setCoverPreview(reader.result as string);
     reader.readAsDataURL(file);
   };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    onSubmit({ name: name.trim(), artist, album, genre, audioName, cover });
+    onSubmit({
+      name: name.trim(),
+      artistIds,
+      albumIds,
+      genreIds,
+      tagIds,
+      audioFile,
+      coverImageFile: coverFile,
+      status: song.status === "inactive" ? "inactive" : "active",
+    });
   };
 
   return (
@@ -46,122 +71,120 @@ function EditSongs({ song, onCancel, onSubmit }: EditSongsProps) {
           id="edit-song-name"
           required
           value={name}
+          disabled={disabled}
           onChange={(event) => setName(event.target.value)}
-          className="w-full rounded-md border border-neutral-700 bg-[#292929] px-4 py-3 text-sm outline-none focus:border-[#00E625]/60"
+          className="w-full rounded-md border border-neutral-700 bg-[#292929] px-4 py-3 text-sm outline-none focus:border-[#00E625]/60 disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
-      <div className="space-y-2">
-        <label htmlFor="edit-song-artist" className="text-sm font-medium">
-          Artist *
-        </label>
-        <select
-          id="edit-song-artist"
-          required
-          value={artist}
-          onChange={(event) => setArtist(event.target.value)}
-          className="w-full rounded-md border border-neutral-700 bg-[#292929] px-4 py-3 text-sm"
-        >
-          {artistOptions.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="edit-song-album" className="text-sm font-medium">
-          Album
-        </label>
-        <select
-          id="edit-song-album"
-          value={album}
-          onChange={(event) => setAlbum(event.target.value)}
-          className="w-full rounded-md border border-neutral-700 bg-[#292929] px-4 py-3 text-sm"
-        >
-          <option value="">Select</option>
-          {albumOptions.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="edit-song-genre" className="text-sm font-medium">
-          Genre
-        </label>
-        <select
-          id="edit-song-genre"
-          value={genre}
-          onChange={(event) => setGenre(event.target.value)}
-          className="w-full rounded-md border border-neutral-700 bg-[#292929] px-4 py-3 text-sm"
-        >
-          <option value="">Select</option>
-          {genreOptions.map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-      </div>
+
+      <MultiSelectField
+        id="edit-song-artists"
+        label="Artists"
+        placeholder="Select artists"
+        options={options.artists}
+        selectedIds={artistIds}
+        disabled={disabled}
+        onChange={setArtistIds}
+      />
+      <MultiSelectField
+        id="edit-song-albums"
+        label="Albums"
+        placeholder="Select albums"
+        options={options.albums}
+        selectedIds={albumIds}
+        disabled={disabled}
+        onChange={setAlbumIds}
+      />
+      <MultiSelectField
+        id="edit-song-genres"
+        label="Genres"
+        placeholder="Select genres"
+        options={options.genres}
+        selectedIds={genreIds}
+        disabled={disabled}
+        onChange={setGenreIds}
+      />
+      <MultiSelectField
+        id="edit-song-tags"
+        label="Tags"
+        placeholder="Select tags"
+        options={options.tags}
+        selectedIds={tagIds}
+        disabled={disabled}
+        onChange={setTagIds}
+      />
+
       <div className="space-y-2">
         <span className="text-sm font-medium">Audio File</span>
-        <label className="flex h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-neutral-600 bg-[#1d1d1d] text-sm text-neutral-400">
+        <label className="flex h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-neutral-600 bg-[#1d1d1d] text-sm text-neutral-400 hover:text-white">
           <span className="text-[#00E625]">
-            {audioName ? (
-              <Check className="h-5 w-5" />
-            ) : (
-              <Music className="h-5 w-5" />
-            )}
+            {audioFile ? <Check className="h-5 w-5" /> : <Music className="h-5 w-5" />}
           </span>
-          {audioName || "Upload replacement audio"}
+          <span className="max-w-full px-4 text-center">
+            {audioFile?.name || "Upload replacement audio"}
+          </span>
           <input
             type="file"
-            accept="audio/*"
+            accept="audio/mpeg,audio/wav,audio/flac,audio/*"
             className="hidden"
-            onChange={(event) => setAudioName(event.target.files?.[0]?.name)}
+            disabled={disabled}
+            onChange={(event) => setAudioFile(event.target.files?.[0])}
           />
         </label>
       </div>
+
       <div className="space-y-2">
         <span className="text-sm font-medium">Cover Image</span>
         <div className="relative flex h-28 items-center justify-center overflow-hidden rounded-md border border-dashed border-neutral-600 bg-[#1d1d1d]">
-          {cover ? (
+          {coverPreview ? (
             <>
-              <img
-                src={cover}
-                alt="Song cover"
-                className="h-full w-full object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => setCover(undefined)}
-                className="absolute right-3 top-3 rounded-full bg-black/70 p-2"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <img src={coverPreview} alt="Song cover" className="h-full w-full object-cover" />
+              {coverFile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoverFile(undefined);
+                    setCoverPreview(song.coverImage || "");
+                  }}
+                  disabled={disabled}
+                  aria-label="Remove selected cover"
+                  className="absolute right-3 top-3 rounded-full bg-black/70 p-2 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              ) : null}
             </>
           ) : (
-            <label className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-2 text-sm text-neutral-400">
+            <label className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-2 text-sm text-neutral-400 hover:text-white">
               <Upload className="h-5 w-5 text-[#00E625]" />
               Upload replacement cover
               <input
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/*"
                 className="hidden"
+                disabled={disabled}
                 onChange={handleCover}
               />
             </label>
           )}
         </div>
       </div>
+
       <div className="grid grid-cols-2 gap-3">
         <button
           type="button"
           onClick={onCancel}
-          className="cursor-pointer rounded-full bg-neutral-600 py-3 text-sm"
+          disabled={isSubmitting}
+          className="cursor-pointer rounded-full bg-neutral-600 py-3 text-sm hover:bg-neutral-500 disabled:cursor-not-allowed disabled:opacity-60"
         >
           Discard
         </button>
         <button
           type="submit"
-          className="cursor-pointer rounded-full bg-[#00E625] py-3 text-sm font-bold text-black"
+          disabled={disabled}
+          className="cursor-pointer rounded-full bg-[#00E625] py-3 text-sm font-bold text-black hover:bg-[#00cc21] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          Update
+          {isSubmitting ? "Updating..." : "Update"}
         </button>
       </div>
     </form>
