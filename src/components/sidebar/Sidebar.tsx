@@ -54,6 +54,11 @@ const navigation = [
     icon: CreditCard,
   },
   {
+    name: "Tags ",
+    href: "/tags",
+    icon: Tag,
+  },
+  {
     name: "Songs Management",
     href: "/songs-management",
     icon: Music,
@@ -82,11 +87,6 @@ const navigation = [
     name: "Settings",
     href: "/settings",
     icon: Settings,
-  },
-  {
-    name: "Tags ",
-    href: "/tags",
-    icon: Tag,
   },
 ];
 
