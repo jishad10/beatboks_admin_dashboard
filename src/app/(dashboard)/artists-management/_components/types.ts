@@ -1,3 +1,8 @@
+export interface ArtistSong {
+  _id: string;
+  name: string;
+}
+
 export interface Artist {
   _id: string;
   name: string;
@@ -8,6 +13,7 @@ export interface Artist {
   createdAt?: string;
   updatedAt?: string;
   songCount?: number;
+  songs?: ArtistSong[];
 }
 
 export interface ArtistFormValues {

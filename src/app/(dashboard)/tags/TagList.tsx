@@ -15,6 +15,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import AddPage from "./AddPage";
 import BulkAddPage from "./BulkAddPage";
 import EditPage from "./EditPage";
@@ -53,6 +60,8 @@ interface ApiResponse<T> {
     totalPages: number;
   };
 }
+
+type TagStatus = "active" | "inactive";
 
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
@@ -253,6 +262,41 @@ function TagList() {
     },
   });
 
+  const updateTagStatusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: TagStatus }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/tag/${id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+
+      const data = (await response.json().catch(() => null)) as ApiResponse<Tag> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to update tag status.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data, variables) => {
+      toast.success(data?.message || "Tag status updated successfully.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
+        queryClient.invalidateQueries({ queryKey: ["tag", variables.id] }),
+      ]);
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to update tag status.",
+      );
+    },
+  });
+
   const deleteTagMutation = useMutation({
     mutationFn: async (id: string) => {
       if (!accessToken) throw new Error("You are not authorized.");
@@ -352,20 +396,50 @@ function TagList() {
               ) : tags.length ? (
                 tags.map((tag) => {
                   const isActive = tag.status === "active";
+                  const isUpdatingStatus =
+                    updateTagStatusMutation.isPending &&
+                    updateTagStatusMutation.variables?.id === tag._id;
 
                   return (
                     <tr key={tag._id} className="hover:bg-white/[0.025]">
                       <td className="px-5 py-[18px] font-semibold">{tag.name}</td>
                       <td className="px-5 py-[18px] text-center">
-                        <span
-                          className={`inline-flex rounded-full border px-4 py-1.5 text-xs font-semibold capitalize ${
-                            isActive
-                              ? "border-[#00E625]/30 bg-[#00E625]/10 text-[#00E625]"
-                              : "border-neutral-600 bg-neutral-800 text-neutral-300"
-                          }`}
+                        <Select
+                          value={tag.status}
+                          disabled={!accessToken || isUpdatingStatus}
+                          onValueChange={(status: TagStatus) => {
+                            if (status === tag.status) return;
+                            updateTagStatusMutation.mutate({
+                              id: tag._id,
+                              status,
+                            });
+                          }}
                         >
-                          {tag.status}
-                        </span>
+                          <SelectTrigger
+                            aria-label={`Update ${tag.name} status`}
+                            className={`mx-auto h-9 w-[120px] cursor-pointer text-sm font-semibold capitalize focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                              isActive
+                                ? "border-emerald-500/40 bg-[#051a0a]/70 text-[#00E625] focus:border-[#00E625]/70 focus:ring-[#00E625]/10"
+                                : "border-rose-500/30 bg-rose-950/20 text-rose-300 focus:border-rose-400/60 focus:ring-rose-400/10"
+                            }`}
+                          >
+                            <SelectValue placeholder="Status" />
+                          </SelectTrigger>
+                          <SelectContent className="border-neutral-700 bg-[#292929] text-neutral-100">
+                            <SelectItem
+                              value="active"
+                              className="cursor-pointer capitalize text-[#00E625] focus:bg-[#00E625] focus:text-black"
+                            >
+                              Active
+                            </SelectItem>
+                            <SelectItem
+                              value="inactive"
+                              className="cursor-pointer capitalize text-rose-300 focus:bg-rose-500 focus:text-white"
+                            >
+                              Inactive
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
                       </td>
                       <td className="px-5 py-[18px] text-center text-neutral-200">
                         {formatDate(tag.createdAt)}

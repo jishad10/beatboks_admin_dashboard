@@ -45,6 +45,9 @@ interface ApiResponse<T> {
   };
 }
 
+type AlbumResponseData = Album | { album: Album };
+type AlbumArtistRef = NonNullable<Album["artists"]>[number];
+
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
   if (!baseUrl) throw new Error("Backend API URL is not configured.");
@@ -62,11 +65,25 @@ function initials(name: string) {
 
 function displayDate(date?: string) {
   if (!date) return "N/A";
+  const parsedDate = new Date(date);
+  if (Number.isNaN(parsedDate.getTime())) return "N/A";
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).format(new Date(date));
+  }).format(parsedDate);
+}
+
+function albumFromResponse(data: AlbumResponseData) {
+  return "album" in data ? data.album : data;
+}
+
+function artistName(artist: AlbumArtistRef) {
+  return typeof artist === "string" ? "" : artist.name;
+}
+
+function albumArtistsText(album: Album) {
+  return (album.artists ?? []).map(artistName).filter(Boolean).join(", ") || "N/A";
 }
 
 function AlbumsTableSkeleton({ rows = 5 }: { rows?: number }) {
@@ -165,13 +182,13 @@ function AlbumsList() {
 
       const data = (await response
         .json()
-        .catch(() => null)) as ApiResponse<Album> | null;
+        .catch(() => null)) as ApiResponse<AlbumResponseData> | null;
 
       if (!response.ok || data?.success === false || !data?.data) {
         throw new Error(data?.message || "Unable to load album.");
       }
 
-      return data.data;
+      return albumFromResponse(data.data);
     },
   });
 
@@ -224,11 +241,16 @@ function AlbumsList() {
     return albums.filter(
       (album) =>
         album.name.toLowerCase().includes(query) ||
-        album.artists.some((artist) =>
-          artist.name.toLowerCase().includes(query),
+        (album.artists ?? []).some((artist) =>
+          artistName(artist).toLowerCase().includes(query),
         ),
     );
   }, [albums, search]);
+
+  const viewingAlbum = useMemo(
+    () => albums.find((album) => album._id === viewingAlbumId),
+    [albums, viewingAlbumId],
+  );
 
   useEffect(() => setPage(1), [search]);
 
@@ -299,8 +321,7 @@ function AlbumsList() {
                     </td>
                     <td className="px-5 py-[18px] font-medium">{album.name}</td>
                     <td className="px-5 py-[18px]">
-                      {album.artists.map((artist) => artist.name).join(", ") ||
-                        "N/A"}
+                      {albumArtistsText(album)}
                     </td>
                     <td className="px-5 py-[18px] text-center">
                       {displayDate(album.releaseDate)}
@@ -447,7 +468,16 @@ function AlbumsList() {
                 : "Unable to load album."}
             </p>
           ) : singleAlbumQuery.data ? (
-            <ViewAlbums album={singleAlbumQuery.data} />
+            <ViewAlbums
+              album={{
+                ...viewingAlbum,
+                ...singleAlbumQuery.data,
+                artists:
+                  singleAlbumQuery.data.artists ?? viewingAlbum?.artists ?? [],
+                songCount:
+                  singleAlbumQuery.data.songCount ?? viewingAlbum?.songCount,
+              }}
+            />
           ) : null}
         </DialogContent>
       </Dialog>

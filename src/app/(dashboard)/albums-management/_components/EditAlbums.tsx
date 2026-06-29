@@ -30,6 +30,9 @@ interface ApiResponse<T> {
   data: T;
 }
 
+type AlbumResponseData = Album | { album: Album };
+type AlbumArtistRef = NonNullable<Album["artists"]>[number];
+
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
   if (!baseUrl) throw new Error("Backend API URL is not configured.");
@@ -38,7 +41,17 @@ function getApiBaseUrl() {
 
 function inputDate(date?: string) {
   if (!date) return "";
-  return new Date(date).toISOString().slice(0, 10);
+  const parsedDate = new Date(date);
+  if (Number.isNaN(parsedDate.getTime())) return "";
+  return parsedDate.toISOString().slice(0, 10);
+}
+
+function albumFromResponse(data: AlbumResponseData) {
+  return "album" in data ? data.album : data;
+}
+
+function artistId(artist: AlbumArtistRef) {
+  return typeof artist === "string" ? artist : artist._id;
 }
 
 function EditAlbums({ albumId, accessToken, onCancel, onSuccess }: EditAlbumsProps) {
@@ -61,13 +74,15 @@ function EditAlbums({ albumId, accessToken, onCancel, onSuccess }: EditAlbumsPro
         },
       });
 
-      const data = (await response.json().catch(() => null)) as ApiResponse<Album> | null;
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<AlbumResponseData> | null;
 
       if (!response.ok || data?.success === false || !data?.data) {
         throw new Error(data?.message || "Unable to load album.");
       }
 
-      return data.data;
+      return albumFromResponse(data.data);
     },
   });
 
@@ -95,7 +110,7 @@ function EditAlbums({ albumId, accessToken, onCancel, onSuccess }: EditAlbumsPro
     if (!albumQuery.data) return;
 
     setName(albumQuery.data.name || "");
-    setArtistIds(albumQuery.data.artists.map((artist) => artist._id));
+    setArtistIds((albumQuery.data.artists ?? []).map(artistId).filter(Boolean));
     setReleaseDate(inputDate(albumQuery.data.releaseDate));
     setDescription(albumQuery.data.description || "");
     setCoverPreview(albumQuery.data.coverImage);
@@ -109,7 +124,7 @@ function EditAlbums({ albumId, accessToken, onCancel, onSuccess }: EditAlbumsPro
       artistIds.forEach((artistId) => {
         formData.append("artists", artistId);
       });
-      formData.append("releaseDate", releaseDate);
+      if (releaseDate) formData.append("releaseDate", releaseDate);
       formData.append("description", description.trim());
       if (coverFile) formData.append("coverImage", coverFile);
 
@@ -172,13 +187,20 @@ function EditAlbums({ albumId, accessToken, onCancel, onSuccess }: EditAlbumsPro
     event.preventDefault();
     if (!name.trim()) return toast.error("Album name is required.");
     if (!artistIds.length) return toast.error("Please select at least one artist.");
-    if (!releaseDate) return toast.error("Release date is required.");
     editAlbumMutation.mutate();
   };
 
   const disabled = albumQuery.isLoading || editAlbumMutation.isPending;
-  const selectedArtists =
-    artistsQuery.data?.filter((artist) => artistIds.includes(artist._id)) || [];
+  const albumArtists = (albumQuery.data?.artists ?? []).filter(
+    (artist): artist is AlbumArtist => typeof artist !== "string",
+  );
+  const selectedArtists = artistIds
+    .map(
+      (artistId) =>
+        artistsQuery.data?.find((artist) => artist._id === artistId) ??
+        albumArtists.find((artist) => artist._id === artistId),
+    )
+    .filter((artist): artist is AlbumArtist => Boolean(artist));
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 text-white">
@@ -256,12 +278,11 @@ function EditAlbums({ albumId, accessToken, onCancel, onSuccess }: EditAlbumsPro
 
       <div className="space-y-2">
         <label htmlFor="edit-album-date" className="text-sm font-medium">
-          Release Date *
+          Release Date
         </label>
         <input
           id="edit-album-date"
           type="date"
-          required
           value={releaseDate}
           disabled={disabled}
           onChange={(event) => setReleaseDate(event.target.value)}

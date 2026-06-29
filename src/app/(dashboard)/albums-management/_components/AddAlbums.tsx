@@ -72,7 +72,7 @@ function AddAlbums({ accessToken, onCancel, onSuccess }: AddAlbumsProps) {
       artistIds.forEach((artistId) => {
         formData.append("artists", artistId);
       });
-      formData.append("releaseDate", releaseDate);
+      if (releaseDate) formData.append("releaseDate", releaseDate);
       formData.append("description", description.trim());
       if (coverFile) formData.append("coverImage", coverFile);
 
@@ -132,7 +132,6 @@ function AddAlbums({ accessToken, onCancel, onSuccess }: AddAlbumsProps) {
     event.preventDefault();
     if (!name.trim()) return toast.error("Album name is required.");
     if (!artistIds.length) return toast.error("Please select at least one artist.");
-    if (!releaseDate) return toast.error("Release date is required.");
     addAlbumMutation.mutate();
   };
 
@@ -211,12 +210,11 @@ function AddAlbums({ accessToken, onCancel, onSuccess }: AddAlbumsProps) {
 
       <div className="space-y-2">
         <label htmlFor="add-album-date" className="text-sm font-medium">
-          Release Date *
+          Release Date
         </label>
         <input
           id="add-album-date"
           type="date"
-          required
           value={releaseDate}
           disabled={disabled}
           onChange={(event) => setReleaseDate(event.target.value)}

@@ -13,6 +13,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import Pagination from "@/reusable/Pagination";
 import { toast } from "sonner";
@@ -50,6 +57,8 @@ interface ApiResponse<T> {
     totalPages: number;
   };
 }
+
+type GenreStatus = "active" | "inactive";
 
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
@@ -164,6 +173,47 @@ function GenresList() {
     },
   });
 
+  const updateGenreStatusMutation = useMutation({
+    mutationFn: async ({
+      genreId,
+      status,
+    }: {
+      genreId: string;
+      status: GenreStatus;
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(`${getApiBaseUrl()}/genre/${genreId}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+
+      const data = (await response.json().catch(() => null)) as ApiResponse<Genre> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to update genre status.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data, variables) => {
+      toast.success(data?.message || "Genre status updated successfully.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["genres"] }),
+        queryClient.invalidateQueries({ queryKey: ["genre", variables.genreId] }),
+      ]);
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to update genre status.",
+      );
+    },
+  });
+
   const genres = useMemo(
     () => genresQuery.data?.data.genres || [],
     [genresQuery.data?.data.genres],
@@ -243,6 +293,9 @@ function GenresList() {
               ) : visibleGenres.length > 0 ? (
                 visibleGenres.map((genre) => {
                   const isActive = genre.status === "active";
+                  const isUpdatingStatus =
+                    updateGenreStatusMutation.isPending &&
+                    updateGenreStatusMutation.variables?.genreId === genre._id;
 
                   return (
                     <tr key={genre._id} className="transition-colors hover:bg-neutral-900/20">
@@ -256,15 +309,42 @@ function GenresList() {
                         {formatDate(genre.createdAt)}
                       </td>
                       <td className="whitespace-nowrap px-5 py-[18px] text-center">
-                        <div
-                          className={`inline-block rounded-full border px-5 py-1.5 text-xs font-semibold capitalize ${
-                            isActive
-                              ? "border-emerald-500/30 bg-[#051a0a]/50 text-[#00E625]"
-                              : "border-neutral-600/50 bg-neutral-900/60 text-neutral-300"
-                          }`}
+                        <Select
+                          value={genre.status}
+                          disabled={!accessToken || isUpdatingStatus}
+                          onValueChange={(status: GenreStatus) => {
+                            if (status === genre.status) return;
+                            updateGenreStatusMutation.mutate({
+                              genreId: genre._id,
+                              status,
+                            });
+                          }}
                         >
-                          {genre.status}
-                        </div>
+                          <SelectTrigger
+                            aria-label={`Update ${genre.name} status`}
+                            className={`mx-auto h-9 w-[120px] cursor-pointer text-sm font-semibold capitalize focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                              isActive
+                                ? "border-emerald-500/40 bg-[#051a0a]/70 text-[#00E625] focus:border-[#00E625]/70 focus:ring-[#00E625]/10"
+                                : "border-rose-500/30 bg-rose-950/20 text-rose-300 focus:border-rose-400/60 focus:ring-rose-400/10"
+                            }`}
+                          >
+                            <SelectValue placeholder="Status" />
+                          </SelectTrigger>
+                          <SelectContent className="border-neutral-700 bg-[#292929] text-neutral-100">
+                            <SelectItem
+                              value="active"
+                              className="cursor-pointer capitalize text-[#00E625] focus:bg-[#00E625] focus:text-black"
+                            >
+                              Active
+                            </SelectItem>
+                            <SelectItem
+                              value="inactive"
+                              className="cursor-pointer capitalize text-rose-300 focus:bg-rose-500 focus:text-white"
+                            >
+                              Inactive
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
                       </td>
                       <td className="whitespace-nowrap py-[18px] pl-5 pr-7 text-right">
                         <button

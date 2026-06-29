@@ -60,6 +60,38 @@ function getInitials(name: string) {
     .toUpperCase();
 }
 
+function artistSongCount(artist: Artist) {
+  return artist.songCount ?? artist.songs?.length ?? 0;
+}
+
+function ArtistSongsCell({ artist }: { artist: Artist }) {
+  const songs = artist.songs?.slice(0, 5) ?? [];
+  const remainingCount = Math.max(artistSongCount(artist) - songs.length, 0);
+
+  if (!songs.length) {
+    return <span>{artistSongCount(artist)}</span>;
+  }
+
+  return (
+    <div className="mx-auto flex max-w-[260px] flex-wrap justify-center gap-1.5">
+      {songs.map((song) => (
+        <span
+          key={song._id}
+          title={song.name}
+          className="max-w-[112px] truncate rounded-full border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs text-neutral-200"
+        >
+          {song.name}
+        </span>
+      ))}
+      {remainingCount > 0 ? (
+        <span className="rounded-full border border-[#00E625]/25 bg-[#00E625]/10 px-2.5 py-1 text-xs font-semibold text-[#00E625]">
+          +{remainingCount}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function ArtistTableSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <>
@@ -194,6 +226,11 @@ function ArtistsManagement() {
     return artists.filter((artist) => artist.name.toLowerCase().includes(query));
   }, [artists, search]);
 
+  const viewingArtist = useMemo(
+    () => artists.find((artist) => artist._id === viewingArtistId),
+    [artists, viewingArtistId],
+  );
+
   useEffect(() => {
     setCurrentPage(1);
   }, [search]);
@@ -273,8 +310,8 @@ function ArtistsManagement() {
                     <td className="whitespace-nowrap px-5 py-[18px] font-medium text-neutral-100">
                       {artist.name}
                     </td>
-                    <td className="whitespace-nowrap px-5 py-[18px] text-center text-neutral-200">
-                      {artist.songCount ?? 0}
+                    <td className="px-5 py-[18px] text-center text-neutral-200">
+                      <ArtistSongsCell artist={artist} />
                     </td>
                     <td className="whitespace-nowrap px-5 py-[18px] text-center">
                       <div className="inline-flex items-center gap-2">
@@ -387,7 +424,15 @@ function ArtistsManagement() {
                 : "Unable to load artist."}
             </p>
           ) : singleArtistQuery.data ? (
-            <ViewArtists artist={singleArtistQuery.data} />
+            <ViewArtists
+              artist={{
+                ...viewingArtist,
+                ...singleArtistQuery.data,
+                songCount:
+                  singleArtistQuery.data.songCount ?? viewingArtist?.songCount,
+                songs: singleArtistQuery.data.songs ?? viewingArtist?.songs,
+              }}
+            />
           ) : null}
         </DialogContent>
       </Dialog>

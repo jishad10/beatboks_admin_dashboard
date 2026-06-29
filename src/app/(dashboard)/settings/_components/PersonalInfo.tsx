@@ -202,9 +202,9 @@ function PersonalInfo() {
           <div>
             <p className="text-lg font-semibold">{user?.name || name || "User"}</p>
             <p className="text-xs text-neutral-400">{user?.email || email || "N/A"}</p>
-            <span className="mt-2 inline-flex rounded-full bg-[#164b20] px-4 py-1.5 text-xs text-white">
+            {/* <span className="mt-2 inline-flex rounded-full bg-[#164b20] px-4 py-1.5 text-xs text-white">
               {user?.hasActiveSubscription ? "Premium member" : "No active subscription"}
-            </span>
+            </span> */}
           </div>
         </div>
         <div className="sm:text-right">

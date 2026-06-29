@@ -16,11 +16,22 @@ function initials(name: string) {
 
 function displayDate(date?: string) {
   if (!date) return "N/A";
+  const parsedDate = new Date(date);
+  if (Number.isNaN(parsedDate.getTime())) return "N/A";
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).format(new Date(date));
+  }).format(parsedDate);
+}
+
+function artistsText(album: Album) {
+  return (
+    (album.artists ?? [])
+      .map((artist) => (typeof artist === "string" ? "" : artist.name))
+      .filter(Boolean)
+      .join(", ") || "N/A"
+  );
 }
 
 function ViewAlbums({ album }: ViewAlbumsProps) {
@@ -32,9 +43,7 @@ function ViewAlbums({ album }: ViewAlbumsProps) {
       </div>
       <div>
         <p className="mb-1 text-xs text-neutral-500">Artists</p>
-        <p className="font-semibold">
-          {album.artists.map((artist) => artist.name).join(", ") || "N/A"}
-        </p>
+        <p className="font-semibold">{artistsText(album)}</p>
       </div>
       <div>
         <p className="mb-1 text-xs text-neutral-500">Songs</p>

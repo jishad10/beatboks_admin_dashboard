@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
-import { Eye } from "lucide-react";
+import { Eye, Search } from "lucide-react";
 import Pagination from "@/reusable/Pagination";
 import ViewUserDetails, { type ManagedUser } from "./ViewUserDetails";
 import {
@@ -84,18 +84,23 @@ function UserTableSkeleton({ rows = 7 }: { rows?: number }) {
 function UserList() {
   const { data: session } = useSession();
   const accessToken = (session?.user as { accessToken?: string } | undefined)?.accessToken;
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [selectedUser, setSelectedUser] = useState<ManagedUser | null>(null);
-  const limit = 7;
+  const limit = 10;
 
   const usersQuery = useQuery({
-    queryKey: ["users", page, limit],
+    queryKey: ["users", page, limit, search],
     enabled: Boolean(accessToken),
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(page),
         limit: String(limit),
       });
+
+      if (search.trim()) {
+        params.set("search", search.trim());
+      }
 
       const response = await fetch(`${getApiBaseUrl()}/user/all-users?${params.toString()}`, {
         headers: {
@@ -122,8 +127,26 @@ function UserList() {
     usersQuery.data?.meta?.total ??
     users.length;
 
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
   return (
     <section className="w-full text-white">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full max-w-sm">
+          <Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search username or email..."
+            aria-label="Search users by username or email"
+            className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-[15px] text-neutral-200 outline-none placeholder:text-sm placeholder:text-neutral-500 focus:border-[#00E625]/50 focus:ring-2 focus:ring-[#00E625]/10"
+          />
+        </div>
+      </div>
+
       <div className="overflow-hidden rounded-xl border border-neutral-700 bg-[#0c0c0c] shadow-2xl">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] border-collapse text-sm">

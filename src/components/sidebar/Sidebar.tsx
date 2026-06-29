@@ -6,20 +6,13 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   Activity,
-  CalendarRange,
   CreditCard,
-  GraduationCap,
-  HousePlus,
   LayoutDashboard,
   ListMusic,
   LogOut,
-  MapPin,
-  MapPinned,
   MicVocal,
   Music,
-  Plane,
   Settings,
-  StickyNote,
   Tag,
   UserRound,
   X,
@@ -35,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useQuery } from "@tanstack/react-query";
 
 const navigation = [
   { name: "Dashboard Overview", href: "/", icon: LayoutDashboard },
@@ -95,16 +89,61 @@ interface SidebarProps {
   setOpen: (open: boolean) => void;
 }
 
+interface UserProfile {
+  _id: string;
+  name: string;
+  email: string;
+  profileImage: string;
+}
+
+interface ProfileResponse {
+  status?: boolean;
+  success?: boolean;
+  message?: string;
+  data: UserProfile;
+}
+
+function getApiBaseUrl() {
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+  if (!baseUrl) throw new Error("Backend API URL is not configured.");
+  return baseUrl.replace(/\/$/, "");
+}
+
 export function Sidebar({ open, setOpen }: SidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const user = session?.user as
-    | { name?: string; email?: string; profileImage?: string }
+    | { name?: string; email?: string; profileImage?: string; accessToken?: string }
     | undefined;
+  const accessToken = user?.accessToken;
+
+  const { data: userData } = useQuery({
+    queryKey: ["user-profile"],
+    enabled: Boolean(accessToken),
+    queryFn: async () => {
+      const response = await fetch(`${getApiBaseUrl()}/user/me`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response.json().catch(() => null)) as ProfileResponse | null;
+
+      if (!response.ok || data?.success === false || data?.status === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load profile.");
+      }
+
+      return data.data;
+    },
+  });
+
+  const displayName = userData?.name || user?.name || "Admin User";
+  const displayEmail = userData?.email || user?.email || "admin@example.com";
+  const profileImage = userData?.profileImage || user?.profileImage || "";
   const initials =
-    user?.name
+    displayName
       ?.split(" ")
       .map((part) => part[0])
       .join("")
@@ -146,7 +185,7 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
         {/* Logo */}
         <div className="flex h-[80px] w-full shrink-0 items-center justify-center px-6">
           <Image
-            src="/images/das_logo.png"
+            src="/images/logoImage.png"
             alt="Logo"
             width={190}
             height={60}
@@ -198,8 +237,8 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
           <div className="mb-4 flex min-w-0 items-center gap-3 px-1">
             <Avatar className="h-10 w-10 shrink-0 border border-white/15">
               <AvatarImage
-                src={user?.profileImage}
-                alt={user?.name || "User profile"}
+                src={profileImage}
+                alt={displayName || "User profile"}
               />
               <AvatarFallback className="bg-[#CD9B46] text-xs font-semibold text-black">
                 {initials}
@@ -208,10 +247,10 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
 
             <div className="min-w-0 leading-tight">
               <p className="truncate text-sm font-semibold text-white">
-                {user?.name || "Admin User"}
+                {displayName}
               </p>
               <p className="mt-1 truncate text-xs text-white/45">
-                {user?.email || "admin@example.com"}
+                {displayEmail}
               </p>
             </div>
           </div>

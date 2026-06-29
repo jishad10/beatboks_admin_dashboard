@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
-import { Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { Pencil, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/reusable/Pagination";
 import DeleteModal from "@/reusable/DeleteModal";
@@ -224,9 +224,6 @@ function SongList() {
       values: SongFormValues;
     }) => {
       if (!accessToken) throw new Error("You are not authorized.");
-      if (mode === "single" && !values.name?.trim()) {
-        throw new Error("Song name is required.");
-      }
       if (mode === "single" && !values.audioFile) {
         throw new Error("Audio file is required.");
       }
@@ -295,7 +292,6 @@ function SongList() {
       values: SongFormValues;
     }) => {
       if (!accessToken) throw new Error("You are not authorized.");
-      if (!values.name?.trim()) throw new Error("Song name is required.");
 
       const formData = buildSongFormData(values, true);
       const response = await fetch(`${getApiBaseUrl()}/song/${song._id}`, {
@@ -810,7 +806,7 @@ function SongList() {
       >
         <DialogContent
           showCloseButton={false}
-          className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+          className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl lg:max-w-4xl"
         >
           <DialogHeader>
             <DialogTitle className="text-2xl">
@@ -823,10 +819,10 @@ function SongList() {
             </DialogDescription>
           </DialogHeader>
           <DialogClose
-            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black"
+            className="absolute right-4 top-4 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#00E625]/40 bg-[#00E625] text-black shadow-lg shadow-[#00E625]/10 transition-colors hover:bg-[#00cc21] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E625]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191919]"
             aria-label="Close add song dialog"
           >
-            x
+            <X className="h-5 w-5" strokeWidth={2.5} />
           </DialogClose>
           {addMode ? (
             <AddSongs
@@ -849,7 +845,7 @@ function SongList() {
       >
         <DialogContent
           showCloseButton={false}
-          className="max-h-[94vh] lg:max-w-3xl overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl"
+          className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl lg:max-w-4xl"
         >
           <DialogHeader>
             <DialogTitle className="text-2xl">Edit Song</DialogTitle>
@@ -858,10 +854,10 @@ function SongList() {
             </DialogDescription>
           </DialogHeader>
           <DialogClose
-            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black"
+            className="absolute right-4 top-4 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#00E625]/40 bg-[#00E625] text-black shadow-lg shadow-[#00E625]/10 transition-colors hover:bg-[#00cc21] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E625]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191919]"
             aria-label="Close edit song dialog"
           >
-            x
+            <X className="h-5 w-5" strokeWidth={2.5} />
           </DialogClose>
           {editing ? (
             <EditSongs

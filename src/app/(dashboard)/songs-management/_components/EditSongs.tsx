@@ -65,11 +65,10 @@ function EditSongs({
     <form onSubmit={handleSubmit} className="space-y-4 text-white">
       <div className="space-y-2">
         <label htmlFor="edit-song-name" className="text-sm font-medium">
-          Song Name *
+          Song Name
         </label>
         <input
           id="edit-song-name"
-          required
           value={name}
           disabled={disabled}
           onChange={(event) => setName(event.target.value)}
@@ -139,6 +138,17 @@ function EditSongs({
           {coverPreview ? (
             <>
               <img src={coverPreview} alt="Song cover" className="h-full w-full object-cover" />
+              <label className="absolute inset-x-3 bottom-3 flex cursor-pointer items-center justify-center gap-2 rounded-md bg-black/75 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-black/90">
+                <Upload className="h-4 w-4 text-[#00E625]" />
+                Replace cover
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/*"
+                  className="hidden"
+                  disabled={disabled}
+                  onChange={handleCover}
+                />
+              </label>
               {coverFile ? (
                 <button
                   type="button"

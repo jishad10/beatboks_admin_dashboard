@@ -6,9 +6,41 @@ import { useSession } from "next-auth/react";
 import { Menu } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { getPageConfig } from "@/lib/page-config";
+import { useQuery } from "@tanstack/react-query";
 
 interface HeaderProps {
   setSidebarOpen: (open: boolean) => void;
+}
+
+interface UserProfile {
+  _id: string;
+  name: string;
+  email: string;
+  profileImage: string;
+}
+
+interface ProfileResponse {
+  status?: boolean;
+  success?: boolean;
+  message?: string;
+  data: UserProfile;
+}
+
+function getApiBaseUrl() {
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+  if (!baseUrl) throw new Error("Backend API URL is not configured.");
+  return baseUrl.replace(/\/$/, "");
+}
+
+function getInitials(name?: string) {
+  return (
+    name
+      ?.split(" ")
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "AU"
+  );
 }
 
 export default function Header({ setSidebarOpen }: HeaderProps) {
@@ -24,10 +56,37 @@ export default function Header({ setSidebarOpen }: HeaderProps) {
   const { data: session } = useSession();
 
   const user = session?.user as {
+    name?: string;
     email?: string;
+    profileImage?: string;
+    accessToken?: string;
   };
 
-  const email = user?.email;
+  const accessToken = user?.accessToken;
+
+  const { data: userData } = useQuery({
+    queryKey: ["user-profile"],
+    enabled: Boolean(accessToken),
+    queryFn: async () => {
+      const response = await fetch(`${getApiBaseUrl()}/user/me`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const data = (await response.json().catch(() => null)) as ProfileResponse | null;
+
+      if (!response.ok || data?.success === false || data?.status === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load profile.");
+      }
+
+      return data.data;
+    },
+  });
+
+  const displayName = userData?.name || user?.name || "Admin User";
+  const profileImage = userData?.profileImage || user?.profileImage || "";
+  const initials = getInitials(displayName);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -79,8 +138,10 @@ export default function Header({ setSidebarOpen }: HeaderProps) {
           </span> */}
 
           <Avatar className="h-9 w-9">
-            <AvatarImage src="/placeholder.svg" />
-            <AvatarFallback className="text-black">TA</AvatarFallback>
+            <AvatarImage src={profileImage} alt={displayName} />
+            <AvatarFallback className="bg-[#CD9B46] text-xs font-semibold text-black">
+              {initials}
+            </AvatarFallback>
           </Avatar>
         </div>
       </div>

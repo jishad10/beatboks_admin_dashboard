@@ -37,7 +37,10 @@ function SignInForm() {
       router.push("/");
       router.refresh();
     } catch (caughtError: unknown) {
-      const message = caughtError instanceof Error ? caughtError.message : "Unable to sign in.";
+      const message =
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Unable to sign in.";
       setError(message);
       toast.error(message);
     } finally {
@@ -64,7 +67,7 @@ function SignInForm() {
         <div className="relative w-full max-w-[440px] rounded-xl border border-neutral-700 bg-[#151515] px-5 py-7 shadow-2xl sm:px-7 sm:py-8">
           <div className="flex justify-center">
             <Image
-              src="/images/das_logo.png"
+              src="/images/logoImage.png"
               alt="Beatboks"
               width={142}
               height={45}

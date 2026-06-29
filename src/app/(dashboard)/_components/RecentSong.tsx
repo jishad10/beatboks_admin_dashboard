@@ -1,9 +1,14 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
-import { adminGet, type ActivityData, type SongActivity } from "@/lib/admin-dashboard-api";
+import {
+  adminGet,
+  type ActivityData,
+  type SongActivity,
+} from "@/lib/admin-dashboard-api";
 
 function RecentSong() {
   const { data: session } = useSession();
@@ -18,9 +23,11 @@ function RecentSong() {
       ),
     enabled: Boolean(accessToken),
   });
-  const songs = (data?.activity.filter(
-    (activity): activity is SongActivity => activity.type === "song",
-  ) ?? []).slice(0, 5);
+  const songs = (
+    data?.activity.filter(
+      (activity): activity is SongActivity => activity.type === "song",
+    ) ?? []
+  ).slice(0, 5);
 
   const date = (value: string) =>
     new Intl.DateTimeFormat("en-US", {
@@ -41,9 +48,17 @@ function RecentSong() {
   return (
     <div className="w-full rounded-[12px] border border-neutral-800/60 bg-[#121212] p-6 text-white shadow-2xl">
       <div className="mb-6">
-        <h2 className="text-2xl font-semibold tracking-tight text-neutral-100">
-          Recent
-        </h2>
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-2xl font-semibold tracking-tight text-neutral-100">
+            Recent
+          </h2>
+          <Link
+            href="/activity"
+            className="text-sm font-medium text-emerald-400 transition-colors hover:text-emerald-300 hover: underline"
+          >
+            See all
+          </Link>
+        </div>
         {error && <p className="mt-2 text-sm text-red-400">{error.message}</p>}
       </div>
       <div className="w-full overflow-x-auto">

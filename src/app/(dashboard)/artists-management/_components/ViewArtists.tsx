@@ -23,6 +23,10 @@ function formatDate(date?: string) {
   }).format(new Date(date));
 }
 
+function artistSongCount(artist: Artist) {
+  return artist.songCount ?? artist.songs?.length ?? 0;
+}
+
 function ViewArtists({ artist }: ViewArtistsProps) {
   const initials = getInitials(artist.name);
 
@@ -34,7 +38,7 @@ function ViewArtists({ artist }: ViewArtistsProps) {
       </div>
       <div>
         <p className="mb-1 text-xs text-neutral-500">Songs</p>
-        <p>{artist.songCount ?? 0}</p>
+        <p>{artistSongCount(artist)}</p>
       </div>
       <div>
         <p className="mb-1 text-xs text-neutral-500">Status</p>

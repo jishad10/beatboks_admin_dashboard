@@ -138,8 +138,10 @@ function AddSongs({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const trimmedName = name.trim();
+
     onSubmit({
-      name: mode === "single" ? name.trim() : undefined,
+      name: mode === "single" ? trimmedName : undefined,
       artistIds,
       albumIds,
       genreIds,
@@ -163,11 +165,10 @@ function AddSongs({
       {mode === "single" ? (
         <div className="space-y-2">
           <label htmlFor="add-song-name" className="text-sm font-medium">
-            Song Name *
+            Song Name
           </label>
           <input
             id="add-song-name"
-            required
             value={name}
             disabled={disabled}
             onChange={(event) => setName(event.target.value)}
@@ -256,6 +257,17 @@ function AddSongs({
                 alt="Song cover preview"
                 className="h-full w-full object-cover"
               />
+              <label className="absolute inset-x-3 bottom-3 flex cursor-pointer items-center justify-center gap-2 rounded-md bg-black/75 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-black/90">
+                <Upload className="h-4 w-4 text-[#00E625]" />
+                Replace cover
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/*"
+                  onChange={handleCover}
+                  disabled={disabled}
+                  className="hidden"
+                />
+              </label>
               <button
                 type="button"
                 onClick={() => {
