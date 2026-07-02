@@ -2,18 +2,42 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Clock3, Music2, Pause, Play, Plus, Search, Trash2 } from "lucide-react";
-import type { Playlist, PlaylistSong } from "./types";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import Pagination from "@/reusable/Pagination";
+import type { Playlist, PlaylistSong, PlaylistSongOptions } from "./types";
 
 interface ViewPlaylistsProps {
   playlist: Playlist;
   songs: PlaylistSong[];
   songsLoading?: boolean;
   songsError?: string;
+  songOptions: PlaylistSongOptions;
+  songOptionsError?: string;
+  search: string;
+  artistFilter: string;
+  albumFilter: string;
+  page: number;
+  limit: number;
+  total: number;
+  onSearchChange: (value: string) => void;
+  onArtistFilterChange: (value: string) => void;
+  onAlbumFilterChange: (value: string) => void;
+  onPageChange: (page: number) => void;
+  onLimitChange: (limit: number) => void;
   onBack: () => void;
   onAddSong: (songId: string) => void;
+  onBulkAddSongs: (songIds: string[]) => void;
   onRemoveSong: (songId: string) => void;
   addingSongId?: string;
   removingSongId?: string;
+  bulkAddingSongs?: boolean;
 }
 
 function initials(name: string) {
@@ -61,27 +85,46 @@ function ViewPlaylists({
   songs,
   songsLoading = false,
   songsError,
+  songOptions,
+  songOptionsError,
+  search,
+  artistFilter,
+  albumFilter,
+  page,
+  limit,
+  total,
+  onSearchChange,
+  onArtistFilterChange,
+  onAlbumFilterChange,
+  onPageChange,
+  onLimitChange,
   onBack,
   onAddSong,
+  onBulkAddSongs,
   onRemoveSong,
   addingSongId,
   removingSongId,
+  bulkAddingSongs = false,
 }: ViewPlaylistsProps) {
-  const [query, setQuery] = useState("");
   const [playingSongId, setPlayingSongId] = useState<string | null>(null);
+  const [selectedLibrarySongIds, setSelectedLibrarySongIds] = useState<string[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const selectedIds = useMemo(() => playlistSongIds(playlist), [playlist]);
   const currentSongs = useMemo(() => realPlaylistSongs(playlist), [playlist]);
-  const availableSongs = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-
-    return songs.filter((song) => {
-      if (!normalizedQuery) return true;
-
-      return [song.name, songArtists(song), songAlbum(song)]
-        .some((value) => value.toLowerCase().includes(normalizedQuery));
-	    });
-  }, [query, songs]);
+  const availableSongs = useMemo(() => songs, [songs]);
+  const selectableSongIds = useMemo(
+    () =>
+      availableSongs
+        .filter((song) => !selectedIds.has(song._id))
+        .map((song) => song._id),
+    [availableSongs, selectedIds],
+  );
+  const selectedVisibleSongIds = selectableSongIds.filter((songId) =>
+    selectedLibrarySongIds.includes(songId),
+  );
+  const allVisibleSelected =
+    selectableSongIds.length > 0 &&
+    selectedVisibleSongIds.length === selectableSongIds.length;
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -90,6 +133,35 @@ function ViewPlaylists({
       audio?.pause();
     };
   }, []);
+
+  useEffect(() => {
+    setSelectedLibrarySongIds((current) =>
+      current.filter((songId) => selectableSongIds.includes(songId)),
+    );
+  }, [selectableSongIds]);
+
+  const toggleLibrarySong = (songId: string) => {
+    setSelectedLibrarySongIds((current) =>
+      current.includes(songId)
+        ? current.filter((selectedId) => selectedId !== songId)
+        : [...current, songId],
+    );
+  };
+
+  const toggleAllVisibleSongs = () => {
+    setSelectedLibrarySongIds((current) => {
+      if (allVisibleSelected) {
+        return current.filter((songId) => !selectableSongIds.includes(songId));
+      }
+
+      return Array.from(new Set([...current, ...selectableSongIds]));
+    });
+  };
+
+  const applySelectedSongs = () => {
+    if (!selectedLibrarySongIds.length) return;
+    onBulkAddSongs(selectedLibrarySongIds);
+  };
 
   const togglePlay = async (song: PlaylistSong) => {
     if (!song.audioFile || !audioRef.current) return;
@@ -230,20 +302,105 @@ function ViewPlaylists({
             <h3 className="text-lg font-semibold">Song Library</h3>
             <p className="text-xs text-neutral-500">Add songs from the library to this playlist</p>
           </div>
-          <div className="relative w-full max-w-sm">
-            <Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search songs..."
-              className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-sm outline-none focus:border-[#00E625]/50"
-            />
+          <div className="flex w-full flex-col gap-2 md:max-w-3xl md:flex-row md:justify-end">
+            <div className="relative w-full md:max-w-xs">
+              <Search className="absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder="Search songs..."
+                aria-label="Search songs"
+                className="w-full rounded-lg border border-neutral-800 bg-[#161616] py-2.5 pl-11 pr-4 text-sm outline-none focus:border-[#00E625]/50"
+              />
+            </div>
+
+            <Select value={artistFilter} onValueChange={onArtistFilterChange}>
+              <SelectTrigger
+                aria-label="Filter songs by artist"
+                className="!h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none md:w-40"
+              >
+                <SelectValue placeholder="All Artists" />
+              </SelectTrigger>
+              <SelectContent className="border-neutral-700 bg-[#191919] text-neutral-200">
+                <SelectItem value="all">All Artists</SelectItem>
+                {songOptions.artists.map((artist) => (
+                  <SelectItem key={artist._id} value={artist._id}>
+                    {artist.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select value={albumFilter} onValueChange={onAlbumFilterChange}>
+              <SelectTrigger
+                aria-label="Filter songs by album"
+                className="!h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none md:w-40"
+              >
+                <SelectValue placeholder="All Albums" />
+              </SelectTrigger>
+              <SelectContent className="border-neutral-700 bg-[#191919] text-neutral-200">
+                <SelectItem value="all">All Albums</SelectItem>
+                {songOptions.albums.map((album) => (
+                  <SelectItem key={album._id} value={album._id}>
+                    {album.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={String(limit)}
+              onValueChange={(value) => onLimitChange(Number(value))}
+            >
+              <SelectTrigger
+                aria-label="Songs per page"
+                className="!h-[42px] w-full rounded-lg border-neutral-800 bg-[#161616] px-4 text-neutral-400 shadow-none md:w-32"
+              >
+                <SelectValue placeholder="Show" />
+              </SelectTrigger>
+              <SelectContent className="border-neutral-700 bg-[#191919] text-neutral-200">
+                <SelectItem value="10">Show 10</SelectItem>
+                <SelectItem value="20">Show 20</SelectItem>
+                <SelectItem value="50">Show 50</SelectItem>
+                <SelectItem value="100">Show 100</SelectItem>
+                <SelectItem value="200">Show 200</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
         {songsError ? (
           <p className="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">{songsError}</p>
         ) : null}
+
+        {songOptionsError ? (
+          <p className="mt-5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">{songOptionsError}</p>
+        ) : null}
+
+        <div className="mt-5 flex flex-col gap-3 rounded-lg border border-neutral-900 bg-[#111] p-3 sm:flex-row sm:items-center sm:justify-between">
+          <label className="flex cursor-pointer items-center gap-3 text-sm text-neutral-300">
+            <Checkbox
+              checked={allVisibleSelected}
+              disabled={!selectableSongIds.length || songsLoading || bulkAddingSongs}
+              onCheckedChange={toggleAllVisibleSongs}
+              aria-label="Select all visible songs"
+              className="border-neutral-600 data-[state=checked]:border-[#00E625] data-[state=checked]:bg-[#00E625] data-[state=checked]:text-black"
+            />
+            Select all visible songs
+          </label>
+          <button
+            type="button"
+            onClick={applySelectedSongs}
+            disabled={!selectedLibrarySongIds.length || bulkAddingSongs}
+            className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#00E625] px-5 py-2 text-sm font-bold text-black hover:bg-[#00cc21] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Plus className="h-4 w-4" />
+            {bulkAddingSongs
+              ? "Updating..."
+              : `Add Selected (${selectedLibrarySongIds.length})`}
+          </button>
+        </div>
 
         <div className="mt-5 space-y-3">
           {songsLoading ? (
@@ -254,13 +411,21 @@ function ViewPlaylists({
             availableSongs.map((song) => {
               const inPlaylist = selectedIds.has(song._id);
               const isWorking = addingSongId === song._id || removingSongId === song._id;
+              const selectedForBulk = selectedLibrarySongIds.includes(song._id);
 
               return (
                 <div key={song._id} className="flex items-center gap-3 rounded-lg border border-neutral-900 bg-[#111] p-3">
+                  <Checkbox
+                    checked={selectedForBulk}
+                    disabled={inPlaylist || isWorking || bulkAddingSongs}
+                    onCheckedChange={() => toggleLibrarySong(song._id)}
+                    aria-label={`Select ${song.name}`}
+                    className="border-neutral-600 data-[state=checked]:border-[#00E625] data-[state=checked]:bg-[#00E625] data-[state=checked]:text-black"
+                  />
                   <SongTitle song={song} />
                   <button
                     type="button"
-                    disabled={isWorking}
+                    disabled={isWorking || bulkAddingSongs}
                     onClick={() => (inPlaylist ? onRemoveSong(song._id) : onAddSong(song._id))}
                     className={`ml-auto inline-flex min-w-24 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${
                       inPlaylist
@@ -287,6 +452,15 @@ function ViewPlaylists({
             <p className="py-10 text-center text-neutral-500">No songs found.</p>
           )}
         </div>
+
+        <Pagination
+          page={page}
+          limit={limit}
+          total={total}
+          currentCount={availableSongs.length}
+          onPageChange={onPageChange}
+          disabled={songsLoading || bulkAddingSongs}
+        />
       </div>
     </section>
   );

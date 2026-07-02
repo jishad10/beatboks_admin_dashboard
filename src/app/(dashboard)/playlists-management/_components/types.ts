@@ -79,3 +79,8 @@ export interface SongsData {
   songs: PlaylistSong[];
   paginationInfo?: PaginationInfo;
 }
+
+export interface PlaylistSongOptions {
+  artists: NamedRef[];
+  albums: NamedRef[];
+}

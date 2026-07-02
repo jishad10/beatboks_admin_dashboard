@@ -23,6 +23,7 @@ import type {
   Playlist,
   PlaylistFormValues,
   PlaylistSong,
+  PlaylistSongOptions,
   PlaylistsData,
   SongsData,
 } from "./types";
@@ -94,6 +95,24 @@ function toPlaylistFormData(values: PlaylistFormValues, songIds?: string[]) {
   return formData;
 }
 
+async function fetchSongOptions(path: string, accessToken: string) {
+  const response = await fetch(`${getApiBaseUrl()}${path}?limit=200`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  const data = (await response
+    .json()
+    .catch(() => null)) as ApiResponse<Partial<PlaylistSongOptions>> | null;
+
+  if (!response.ok || data?.success === false || !data?.data) {
+    throw new Error(data?.message || "Unable to load song filters.");
+  }
+
+  return data.data;
+}
+
 function Playlists() {
   const { data: session } = useSession();
   const sessionUser = session?.user as { accessToken?: string; id?: string } | undefined;
@@ -109,6 +128,11 @@ function Playlists() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
     null,
   );
+  const [songSearch, setSongSearch] = useState("");
+  const [songArtistFilter, setSongArtistFilter] = useState("all");
+  const [songAlbumFilter, setSongAlbumFilter] = useState("all");
+  const [songPage, setSongPage] = useState(1);
+  const [songLimit, setSongLimit] = useState(10);
   const [workingSong, setWorkingSong] = useState<{
     id: string;
     action: "add" | "remove";
@@ -174,14 +198,44 @@ function Playlists() {
     },
   });
 
+  const songOptionsQuery = useQuery({
+    queryKey: ["playlist-song-options", accessToken],
+    enabled: Boolean(accessToken && selectedPlaylistId),
+    queryFn: async () => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const [artistData, albumData] = await Promise.all([
+        fetchSongOptions("/artist", accessToken),
+        fetchSongOptions("/album", accessToken),
+      ]);
+
+      return {
+        artists: artistData.artists || [],
+        albums: albumData.albums || [],
+      } satisfies PlaylistSongOptions;
+    },
+  });
+
   const songsQuery = useQuery({
-    queryKey: ["songs", "playlist-library"],
+    queryKey: [
+      "songs",
+      "playlist-library",
+      songPage,
+      songLimit,
+      songSearch,
+      songArtistFilter,
+      songAlbumFilter,
+    ],
     enabled: Boolean(accessToken && selectedPlaylistId),
     queryFn: async () => {
       const params = new URLSearchParams({
-        page: "1",
-        limit: "100",
+        page: String(songPage),
+        limit: String(songLimit),
       });
+
+      if (songSearch.trim()) params.set("search", songSearch.trim());
+      if (songArtistFilter !== "all") params.set("artist", songArtistFilter);
+      if (songAlbumFilter !== "all") params.set("album", songAlbumFilter);
 
       const response = await fetch(
         `${getApiBaseUrl()}/song?${params.toString()}`,
@@ -200,7 +254,7 @@ function Playlists() {
         throw new Error(data?.message || "Unable to load songs.");
       }
 
-      return data.data.songs || [];
+      return data;
     },
   });
 
@@ -434,6 +488,64 @@ function Playlists() {
     },
   });
 
+  const bulkAddSongsMutation = useMutation({
+    mutationFn: async ({
+      playlist,
+      songIds,
+    }: {
+      playlist: Playlist;
+      songIds: string[];
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+      if (!songIds.length) throw new Error("Select at least one song.");
+
+      const nextSongIds = Array.from(
+        new Set([...playlistSongIds(playlist), ...songIds]),
+      );
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/playlist/${playlist._id}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: toPlaylistFormData(
+            {
+              name: playlist.name,
+              description: playlist.description || "",
+            },
+            nextSongIds,
+          ),
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Playlist> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to update playlist songs.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data.message || "Playlist updated successfully.");
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", data.data._id],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["playlists"] });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to update playlist songs.",
+      );
+    },
+  });
+
   const playlists = useMemo(
     () => playlistsQuery.data?.data.playlists || [],
     [playlistsQuery.data?.data.playlists],
@@ -461,6 +573,19 @@ function Playlists() {
     setPage(1);
   }, [search]);
 
+  useEffect(() => {
+    setSongPage(1);
+  }, [songSearch, songArtistFilter, songAlbumFilter, songLimit]);
+
+  const playlistLibrarySongs = useMemo(
+    () => songsQuery.data?.data.songs || [],
+    [songsQuery.data?.data.songs],
+  );
+  const playlistLibraryTotal =
+    songsQuery.data?.data.paginationInfo?.totalData ??
+    songsQuery.data?.meta?.total ??
+    playlistLibrarySongs.length;
+
   if (selectedPlaylistId) {
     return (
       <div className="w-full">
@@ -484,17 +609,49 @@ function Playlists() {
         ) : playlistDetailsQuery.data ? (
           <ViewPlaylists
             playlist={playlistDetailsQuery.data}
-            songs={(songsQuery.data || []) as PlaylistSong[]}
+            songs={playlistLibrarySongs as PlaylistSong[]}
             songsLoading={songsQuery.isLoading}
             songsError={
               songsQuery.error instanceof Error
                 ? songsQuery.error.message
                 : undefined
             }
+            songOptions={
+              songOptionsQuery.data || {
+                artists: [],
+                albums: [],
+              }
+            }
+            songOptionsError={
+              songOptionsQuery.error instanceof Error
+                ? songOptionsQuery.error.message
+                : undefined
+            }
+            search={songSearch}
+            artistFilter={songArtistFilter}
+            albumFilter={songAlbumFilter}
+            page={songPage}
+            limit={songLimit}
+            total={playlistLibraryTotal}
+            onSearchChange={setSongSearch}
+            onArtistFilterChange={setSongArtistFilter}
+            onAlbumFilterChange={setSongAlbumFilter}
+            onPageChange={setSongPage}
+            onLimitChange={(nextLimit) => {
+              setSongLimit(nextLimit);
+              setSongPage(1);
+            }}
             onBack={() => setSelectedPlaylistId(null)}
             onAddSong={(songId) =>
               playlistDetailsQuery.data &&
               addSongMutation.mutate({ playlist: playlistDetailsQuery.data, songId })
+            }
+            onBulkAddSongs={(songIds) =>
+              playlistDetailsQuery.data &&
+              bulkAddSongsMutation.mutate({
+                playlist: playlistDetailsQuery.data,
+                songIds,
+              })
             }
             onRemoveSong={(songId) =>
               playlistDetailsQuery.data &&
@@ -506,6 +663,7 @@ function Playlists() {
             removingSongId={
               workingSong?.action === "remove" ? workingSong.id : undefined
             }
+            bulkAddingSongs={bulkAddSongsMutation.isPending}
           />
         ) : null}
       </div>
