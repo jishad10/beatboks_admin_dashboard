@@ -52,6 +52,13 @@ export interface SongsData {
   paginationInfo?: PaginationInfo;
 }
 
+export interface QueueStats {
+  waiting: number;
+  active: number;
+  completed: number;
+  failed: number;
+}
+
 export interface ApiResponse<T> {
   statusCode?: number;
   success?: boolean;

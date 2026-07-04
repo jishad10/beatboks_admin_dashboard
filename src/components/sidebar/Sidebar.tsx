@@ -115,7 +115,12 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const user = session?.user as
-    | { name?: string; email?: string; profileImage?: string; accessToken?: string }
+    | {
+        name?: string;
+        email?: string;
+        profileImage?: string;
+        accessToken?: string;
+      }
     | undefined;
   const accessToken = user?.accessToken;
 
@@ -129,9 +134,16 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
         },
       });
 
-      const data = (await response.json().catch(() => null)) as ProfileResponse | null;
+      const data = (await response
+        .json()
+        .catch(() => null)) as ProfileResponse | null;
 
-      if (!response.ok || data?.success === false || data?.status === false || !data?.data) {
+      if (
+        !response.ok ||
+        data?.success === false ||
+        data?.status === false ||
+        !data?.data
+      ) {
         throw new Error(data?.message || "Unable to load profile.");
       }
 
@@ -184,14 +196,16 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
 
         {/* Logo */}
         <div className="flex h-[80px] w-full shrink-0 items-center justify-center px-6">
-          <Image
-            src="/images/logoImage.png"
-            alt="Logo"
-            width={190}
-            height={60}
-            className="mx-auto block h-auto w-[190px] max-w-full object-contain"
-            priority
-          />
+          <Link href="/" onClick={() => setOpen(false)} className="w-full">
+            <Image
+              src="/images/das_logo.png"
+              alt="Logo"
+              width={190}
+              height={60}
+              className="mx-auto block h-auto w-[190px] max-w-full object-contain"
+              priority
+            />
+          </Link>
         </div>
 
         {/* Navigation */}

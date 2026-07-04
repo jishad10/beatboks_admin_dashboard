@@ -3,7 +3,19 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
-import { Pencil, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  Loader2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/reusable/Pagination";
 import DeleteModal from "@/reusable/DeleteModal";
@@ -29,6 +41,7 @@ import {
 import type {
   ApiResponse,
   NamedRef,
+  QueueStats,
   SelectOptions,
   Song,
   SongFormValues,
@@ -43,6 +56,12 @@ interface OptionsData {
 }
 
 type AddMode = "single" | "bulk";
+
+interface BulkUploadSummary {
+  queuedCount: number;
+  jobIds: Array<string | number>;
+  message?: string;
+}
 
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
@@ -148,6 +167,85 @@ async function fetchOptions(path: string, accessToken?: string) {
   return data.data;
 }
 
+async function fetchQueueStats(accessToken?: string) {
+  const response = await fetch(`${getApiBaseUrl()}/song/queue/stats`, {
+    headers: authHeaders(accessToken),
+  });
+  const data = (await response
+    .json()
+    .catch(() => null)) as ApiResponse<QueueStats> | null;
+
+  if (!response.ok || data?.success === false || !data?.data) {
+    throw new Error(data?.message || "Unable to load queue stats.");
+  }
+
+  return data.data;
+}
+
+function QueueStatCard({
+  label,
+  value,
+  icon,
+  tone,
+}: {
+  label: string;
+  value: number;
+  icon: React.ReactNode;
+  tone: "waiting" | "active" | "completed" | "failed";
+}) {
+  const toneClass = {
+    waiting: "border-amber-500/25 bg-amber-500/10 text-amber-200",
+    active: "border-sky-500/25 bg-sky-500/10 text-sky-200",
+    completed: "border-[#00E625]/30 bg-[#00E625]/10 text-[#00E625]",
+    failed: "border-rose-500/25 bg-rose-500/10 text-rose-200",
+  }[tone];
+
+  return (
+    <div className={`rounded-lg border p-4 ${toneClass}`}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <span className="text-sm font-medium text-neutral-200">{label}</span>
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/30">
+          {icon}
+        </span>
+      </div>
+      <p className="text-3xl font-bold leading-none">{value}</p>
+    </div>
+  );
+}
+
+function getSongCoverSources(song: Song) {
+  return [
+    song.coverImage,
+    ...song.albums.map((album) => album.coverImage),
+    ...song.artists.map((artist) => artist.image),
+  ].filter((source, index, sources): source is string => {
+    return Boolean(source) && sources.indexOf(source) === index;
+  });
+}
+
+function SongCover({ song }: { song: Song }) {
+  const coverSources = getSongCoverSources(song);
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const currentSource = coverSources[sourceIndex];
+
+  if (!currentSource) {
+    return (
+      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold">
+        {initials(song.name)}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={currentSource}
+      alt={song.name}
+      className="h-9 w-9 rounded-lg object-cover"
+      onError={() => setSourceIndex((current) => current + 1)}
+    />
+  );
+}
+
 function SongList() {
   const { data: session } = useSession();
   const accessToken = (session?.user as { accessToken?: string } | undefined)
@@ -161,6 +259,9 @@ function SongList() {
   const [limit, setLimit] = useState(10);
   const [addMode, setAddMode] = useState<AddMode | null>(null);
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkQueueOpen, setBulkQueueOpen] = useState(false);
+  const [bulkUploadSummary, setBulkUploadSummary] =
+    useState<BulkUploadSummary | null>(null);
   const [selectedSongIds, setSelectedSongIds] = useState<string[]>([]);
   const [editing, setEditing] = useState<Song | null>(null);
   const [deleting, setDeleting] = useState<Song | null>(null);
@@ -212,6 +313,18 @@ function SongList() {
       }
 
       return data;
+    },
+  });
+
+  const queueStatsQuery = useQuery({
+    queryKey: ["song-queue-stats", accessToken],
+    enabled: Boolean(accessToken && bulkQueueOpen),
+    queryFn: () => fetchQueueStats(accessToken),
+    refetchInterval: (query) => {
+      const stats = query.state.data as QueueStats | undefined;
+      if (!bulkQueueOpen) return false;
+      if (stats && stats.waiting === 0 && stats.active === 0) return false;
+      return 2500;
     },
   });
 
@@ -269,6 +382,18 @@ function SongList() {
       await queryClient.refetchQueries({ queryKey: ["songs"] });
 
       if (variables.mode === "bulk") {
+        const bulkData = data?.data as
+          | { count?: number; jobIds?: Array<string | number> }
+          | undefined;
+        setBulkUploadSummary({
+          queuedCount: bulkData?.count ?? variables.values.audioFiles?.length ?? 0,
+          jobIds: bulkData?.jobIds ?? [],
+          message: data?.message,
+        });
+        setBulkQueueOpen(true);
+        await queryClient.invalidateQueries({
+          queryKey: ["song-queue-stats"],
+        });
         [1500, 3500, 6500].forEach((delay) => {
           window.setTimeout(() => {
             queryClient.refetchQueries({ queryKey: ["songs"] });
@@ -503,6 +628,29 @@ function SongList() {
     visibleSongIds.length > 0 && selectedVisibleCount === visibleSongIds.length;
   const someVisibleSelected =
     selectedVisibleCount > 0 && selectedVisibleCount < visibleSongIds.length;
+  const queueStats = queueStatsQuery.data;
+  const queueBusy = Boolean(
+    queueStats && (queueStats.waiting > 0 || queueStats.active > 0),
+  );
+  const queueTotal = queueStats
+    ? queueStats.waiting +
+      queueStats.active +
+      queueStats.completed +
+      queueStats.failed
+    : 0;
+  const queueAutoRefreshStopped = Boolean(queueStats && !queueBusy);
+  const queueWaitingPercent = queueTotal
+    ? ((queueStats?.waiting ?? 0) / queueTotal) * 100
+    : 0;
+  const queueActivePercent = queueTotal
+    ? ((queueStats?.active ?? 0) / queueTotal) * 100
+    : 0;
+  const queueCompletedPercent = queueTotal
+    ? ((queueStats?.completed ?? 0) / queueTotal) * 100
+    : 0;
+  const queueFailedPercent = queueTotal
+    ? ((queueStats?.failed ?? 0) / queueTotal) * 100
+    : 0;
 
   const toggleSongSelection = (songId: string) => {
     setSelectedSongIds((current) =>
@@ -699,17 +847,7 @@ function SongList() {
                         />
                       </td>
                       <td className="px-5 py-3">
-                        {song.coverImage ? (
-                          <img
-                            src={song.coverImage}
-                            alt={song.name}
-                            className="h-9 w-9 rounded-lg object-cover"
-                          />
-                        ) : (
-                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold">
-                            {initials(song.name)}
-                          </span>
-                        )}
+                        <SongCover song={song} />
                       </td>
                       <td className="max-w-[260px] px-5 py-3 font-medium">
                         <span className="block truncate" title={song.name}>
@@ -903,6 +1041,225 @@ function SongList() {
             onCancel={() => setBulkEditOpen(false)}
             onSubmit={(values) => bulkUpdateMutation.mutate(values)}
           />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={bulkQueueOpen}
+        onOpenChange={(open) => {
+          setBulkQueueOpen(open);
+          if (!open) {
+            queryClient.invalidateQueries({ queryKey: ["songs"] });
+          }
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[94vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-2xl"
+        >
+          <DialogHeader>
+            <DialogTitle className="pr-12 text-2xl">
+              Bulk Upload Queue
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Live queue status for bulk song upload.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogClose
+            className="absolute right-4 top-4 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#00E625]/40 bg-[#00E625] text-black shadow-lg shadow-[#00E625]/10 transition-colors hover:bg-[#00cc21] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E625]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191919]"
+            aria-label="Close bulk upload queue dialog"
+          >
+            <X className="h-5 w-5" strokeWidth={2.5} />
+          </DialogClose>
+
+          <div className="space-y-5">
+            <div className="rounded-lg border border-neutral-700 bg-[#101010] p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm text-neutral-400">
+                    {bulkUploadSummary?.message ||
+                      "Songs have been queued for background processing."}
+                  </p>
+                  <p className="mt-2 text-3xl font-bold text-white">
+                    {bulkUploadSummary?.queuedCount ?? 0}
+                    <span className="ml-2 text-sm font-medium text-neutral-400">
+                      file{bulkUploadSummary?.queuedCount === 1 ? "" : "s"} from
+                      this upload
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => queueStatsQuery.refetch()}
+                  disabled={queueStatsQuery.isFetching}
+                  className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full border border-neutral-600 px-4 text-sm font-semibold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${
+                      queueStatsQuery.isFetching ? "animate-spin" : ""
+                    }`}
+                  />
+                  Refresh
+                </button>
+              </div>
+              <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-neutral-700 bg-black/20 px-3 py-1.5 text-xs text-neutral-300">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    queueAutoRefreshStopped ? "bg-neutral-500" : "bg-[#00E625]"
+                  }`}
+                />
+                {queueAutoRefreshStopped
+                  ? "Auto refresh off"
+                  : "Auto refresh every 2.5s"}
+              </div>
+            </div>
+
+            {queueStatsQuery.error ? (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+                {queueStatsQuery.error instanceof Error
+                  ? queueStatsQuery.error.message
+                  : "Queue stats could not be loaded."}
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <QueueStatCard
+                label="Waiting"
+                value={queueStats?.waiting ?? 0}
+                tone="waiting"
+                icon={<Clock3 className="h-5 w-5" />}
+              />
+              <QueueStatCard
+                label="Active"
+                value={queueStats?.active ?? 0}
+                tone="active"
+                icon={
+                  <Loader2
+                    className={`h-5 w-5 ${queueBusy ? "animate-spin" : ""}`}
+                  />
+                }
+              />
+              <QueueStatCard
+                label="Completed"
+                value={queueStats?.completed ?? 0}
+                tone="completed"
+                icon={<CheckCircle2 className="h-5 w-5" />}
+              />
+              <QueueStatCard
+                label="Failed"
+                value={queueStats?.failed ?? 0}
+                tone="failed"
+                icon={<AlertTriangle className="h-5 w-5" />}
+              />
+            </div>
+
+            <div className="rounded-lg border border-neutral-700 bg-[#101010] p-4">
+              <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <p className="font-semibold">Queue progress</p>
+                  <p className="text-sm text-neutral-400">
+                    Active jobs are shown in blue while upload processing is
+                    running.
+                  </p>
+                </div>
+                {queueTotal ? (
+                  <p className="text-sm font-medium text-neutral-300">
+                    {queueStats?.active ?? 0} active / {queueTotal} total
+                  </p>
+                ) : null}
+              </div>
+              <div className="h-3 overflow-hidden rounded-full bg-neutral-800">
+                {queueTotal ? (
+                  <div className="flex h-full w-full">
+                    {queueWaitingPercent > 0 ? (
+                      <span
+                        className="h-full bg-amber-400"
+                        style={{ width: `${queueWaitingPercent}%` }}
+                      />
+                    ) : null}
+                    {queueActivePercent > 0 ? (
+                      <span
+                        className="h-full animate-pulse bg-sky-400"
+                        style={{ width: `${queueActivePercent}%` }}
+                      />
+                    ) : null}
+                    {queueCompletedPercent > 0 ? (
+                      <span
+                        className="h-full bg-[#00E625]"
+                        style={{ width: `${queueCompletedPercent}%` }}
+                      />
+                    ) : null}
+                    {queueFailedPercent > 0 ? (
+                      <span
+                        className="h-full bg-rose-500"
+                        style={{ width: `${queueFailedPercent}%` }}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-neutral-400 sm:grid-cols-4">
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                  Waiting
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sky-400" />
+                  Active
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#00E625]" />
+                  Completed
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                  Failed
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-neutral-700 bg-[#101010] p-4">
+              <div className="flex items-start gap-3">
+                <span
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                    queueBusy
+                      ? "bg-sky-500/10 text-sky-300"
+                      : queueStats?.failed
+                        ? "bg-rose-500/10 text-rose-300"
+                        : "bg-[#00E625]/10 text-[#00E625]"
+                  }`}
+                >
+                  {queueBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : queueStats?.failed ? (
+                    <AlertTriangle className="h-4 w-4" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                </span>
+                <div>
+                  <p className="font-semibold">
+                    {queueBusy
+                      ? "Processing in the background"
+                      : queueStats?.failed
+                        ? "Queue finished with failed jobs"
+                        : "Queue is clear"}
+                  </p>
+                  <p className="mt-1 text-sm leading-6 text-neutral-400">
+                    This modal refreshes automatically, so you do not need to
+                    reload the page. Completed and failed numbers come from the
+                    backend queue stats endpoint.
+                  </p>
+                  {queueTotal ? (
+                    <p className="mt-2 text-xs text-neutral-500">
+                      Current queue total: {queueTotal} job
+                      {queueTotal === 1 ? "" : "s"}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
 
