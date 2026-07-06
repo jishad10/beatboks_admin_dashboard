@@ -1,4 +1,7 @@
-import React from "react";
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import type { Artist } from "./types";
 
 interface ViewArtistsProps {
@@ -12,6 +15,21 @@ function getInitials(name: string) {
     .join("")
     .slice(0, 2)
     .toUpperCase();
+}
+
+function getArtistImageUrls(artist: Artist) {
+  const urls = [
+    artist.image,
+    artist.imageKey
+      ? `https://larsfalck-media.s3.ap-south-1.amazonaws.com/${artist.imageKey}`
+      : undefined,
+    artist.imageKey
+      ? `https://larsfalck-media1.s3.eu-north-1.amazonaws.com/${artist.imageKey}`
+      : undefined,
+    artist.imageKey ? `https://cdn.beatboksmusic.com/${artist.imageKey}` : undefined,
+  ].filter((url): url is string => Boolean(url));
+
+  return Array.from(new Set(urls));
 }
 
 function formatDate(date?: string) {
@@ -29,6 +47,13 @@ function artistSongCount(artist: Artist) {
 
 function ViewArtists({ artist }: ViewArtistsProps) {
   const initials = getInitials(artist.name);
+  const imageUrls = useMemo(() => getArtistImageUrls(artist), [artist]);
+  const [imageIndex, setImageIndex] = useState(0);
+  const imageUrl = imageUrls[imageIndex];
+
+  useEffect(() => {
+    setImageIndex(0);
+  }, [artist._id, artist.image, artist.imageKey]);
 
   return (
     <div className="space-y-5 border-t border-neutral-700 pt-5 text-sm text-white">
@@ -56,8 +81,16 @@ function ViewArtists({ artist }: ViewArtistsProps) {
       </div>
       <div>
         <p className="mb-2 text-xs text-neutral-500">Artist Image</p>
-        {artist.image ? (
-          <img src={artist.image} alt={artist.name} className="h-32 w-32 rounded-md object-cover" />
+        {imageUrl ? (
+          <Image
+            src={imageUrl}
+            alt={artist.name}
+            width={128}
+            height={128}
+            unoptimized
+            onError={() => setImageIndex((currentIndex) => currentIndex + 1)}
+            className="h-32 w-32 rounded-md object-cover"
+          />
         ) : (
           <div className="flex h-32 w-32 items-center justify-center rounded-md bg-violet-600 text-2xl font-semibold text-white">
             {initials}

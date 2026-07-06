@@ -67,6 +67,11 @@ const navigation = [
     href: "/users-management",
     icon: UserRound,
   },
+   {
+    name: "Organization Management",
+    href: "/organization",
+    icon: CreditCard,
+  },
   {
     name: "Subscriptions Management",
     href: "/subscriptions-management",

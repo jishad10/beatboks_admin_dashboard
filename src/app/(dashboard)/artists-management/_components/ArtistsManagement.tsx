@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
+import Image from "next/image";
 import { Eye, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/reusable/Pagination";
@@ -58,6 +59,51 @@ function getInitials(name: string) {
     .join("")
     .slice(0, 2)
     .toUpperCase();
+}
+
+function getArtistImageUrls(artist: Artist) {
+  const urls = [
+    artist.image,
+    artist.imageKey
+      ? `https://larsfalck-media.s3.ap-south-1.amazonaws.com/${artist.imageKey}`
+      : undefined,
+    artist.imageKey
+      ? `https://larsfalck-media1.s3.eu-north-1.amazonaws.com/${artist.imageKey}`
+      : undefined,
+    artist.imageKey ? `https://cdn.beatboksmusic.com/${artist.imageKey}` : undefined,
+  ].filter((url): url is string => Boolean(url));
+
+  return Array.from(new Set(urls));
+}
+
+function ArtistImage({ artist }: { artist: Artist }) {
+  const imageUrls = useMemo(() => getArtistImageUrls(artist), [artist]);
+  const [imageIndex, setImageIndex] = useState(0);
+  const imageUrl = imageUrls[imageIndex];
+
+  useEffect(() => {
+    setImageIndex(0);
+  }, [artist._id, artist.image, artist.imageKey]);
+
+  if (!imageUrl) {
+    return (
+      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold text-white">
+        {getInitials(artist.name)}
+      </span>
+    );
+  }
+
+  return (
+    <Image
+      src={imageUrl}
+      alt={artist.name}
+      width={36}
+      height={36}
+      unoptimized
+      onError={() => setImageIndex((currentIndex) => currentIndex + 1)}
+      className="h-9 w-9 rounded-lg object-cover"
+    />
+  );
 }
 
 function artistSongCount(artist: Artist) {
@@ -295,17 +341,7 @@ function ArtistsManagement() {
                     className="transition-colors hover:bg-white/[0.025]"
                   >
                     <td className="px-5 py-[18px]">
-                      {artist.image ? (
-                        <img
-                          src={artist.image}
-                          alt={artist.name}
-                          className="h-9 w-9 rounded-lg object-cover"
-                        />
-                      ) : (
-                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold text-white">
-                          {getInitials(artist.name)}
-                        </span>
-                      )}
+                      <ArtistImage artist={artist} />
                     </td>
                     <td className="whitespace-nowrap px-5 py-[18px] font-medium text-neutral-100">
                       {artist.name}
