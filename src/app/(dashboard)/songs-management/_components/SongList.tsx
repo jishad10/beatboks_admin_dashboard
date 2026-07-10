@@ -63,6 +63,16 @@ interface BulkUploadSummary {
   message?: string;
 }
 
+interface BulkUploadProgress {
+  uploaded: number;
+  total: number;
+  currentBatch: number;
+  totalBatches: number;
+  error?: string;
+}
+
+const BULK_UPLOAD_BATCH_SIZE = 10;
+
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
   if (!baseUrl) throw new Error("Backend API URL is not configured.");
@@ -262,6 +272,8 @@ function SongList() {
   const [bulkQueueOpen, setBulkQueueOpen] = useState(false);
   const [bulkUploadSummary, setBulkUploadSummary] =
     useState<BulkUploadSummary | null>(null);
+  const [bulkUploadProgress, setBulkUploadProgress] =
+    useState<BulkUploadProgress | null>(null);
   const [selectedSongIds, setSelectedSongIds] = useState<string[]>([]);
   const [editing, setEditing] = useState<Song | null>(null);
   const [deleting, setDeleting] = useState<Song | null>(null);
@@ -344,37 +356,71 @@ function SongList() {
         throw new Error("At least one audio file is required.");
       }
 
-      const formData = buildSongFormData(values, mode === "single");
-      if (mode === "single" && values.audioFile) {
-        formData.append("audioFile", values.audioFile);
+      const uploadFormData = async (formData: FormData, bulk = false) => {
+        const response = await fetch(
+          `${getApiBaseUrl()}/song${bulk ? "/bulk-upload" : ""}`,
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accessToken}` },
+            body: formData,
+          },
+        );
+        const data = (await response
+          .json()
+          .catch(() => null)) as ApiResponse<unknown> | null;
+
+        if (!response.ok || data?.success === false) {
+          throw new Error(data?.message || "Unable to save song.");
+        }
+        return data;
+      };
+
+      if (mode === "single") {
+        const formData = buildSongFormData(values, true);
+        formData.append("audioFile", values.audioFile as File);
+        return uploadFormData(formData);
       }
-      if (mode === "bulk") {
-        values.audioFiles?.forEach((file) =>
-          formData.append("audioFiles", file),
+
+      const files = values.audioFiles as File[];
+      const totalBatches = Math.ceil(files.length / BULK_UPLOAD_BATCH_SIZE);
+      const jobIds: Array<string | number> = [];
+      let queuedCount = 0;
+
+      setBulkUploadProgress({
+        uploaded: 0,
+        total: files.length,
+        currentBatch: 1,
+        totalBatches,
+      });
+
+      for (let index = 0; index < files.length; index += BULK_UPLOAD_BATCH_SIZE) {
+        const batch = files.slice(index, index + BULK_UPLOAD_BATCH_SIZE);
+        const currentBatch = Math.floor(index / BULK_UPLOAD_BATCH_SIZE) + 1;
+        setBulkUploadProgress((current) =>
+          current ? { ...current, currentBatch } : current,
+        );
+
+        const formData = buildSongFormData(values, false);
+        batch.forEach((file) => formData.append("audioFiles", file));
+        const data = await uploadFormData(formData, true);
+        const batchData = data?.data as
+          | { count?: number; jobIds?: Array<string | number> }
+          | undefined;
+        queuedCount += batchData?.count ?? batch.length;
+        jobIds.push(...(batchData?.jobIds ?? []));
+        setBulkUploadProgress((current) =>
+          current ? { ...current, uploaded: queuedCount } : current,
         );
       }
 
-      const response = await fetch(
-        `${getApiBaseUrl()}/song${mode === "bulk" ? "/bulk-upload" : ""}`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-          body: formData,
-        },
-      );
-      const data = (await response
-        .json()
-        .catch(() => null)) as ApiResponse<unknown> | null;
-
-      if (!response.ok || data?.success === false) {
-        throw new Error(data?.message || "Unable to save song.");
-      }
-
-      return data;
+      return {
+        success: true,
+        message: `${queuedCount} song(s) queued for processing`,
+        data: { count: queuedCount, jobIds },
+      } satisfies ApiResponse<{ count: number; jobIds: Array<string | number> }>;
     },
     onSuccess: async (data, variables) => {
+      setBulkUploadProgress(null);
       toast.success(data?.message || "Song saved successfully.");
       setAddMode(null);
       setPage(1);
@@ -402,8 +448,13 @@ function SongList() {
       }
     },
     onError: (error: unknown) => {
+      const message =
+        error instanceof Error ? error.message : "Unable to save song.";
+      setBulkUploadProgress((current) =>
+        current ? { ...current, error: message } : current,
+      );
       toast.error(
-        error instanceof Error ? error.message : "Unable to save song.",
+        message,
       );
     },
   });
@@ -650,6 +701,11 @@ function SongList() {
     : 0;
   const queueFailedPercent = queueTotal
     ? ((queueStats?.failed ?? 0) / queueTotal) * 100
+    : 0;
+  const bulkUploadPercent = bulkUploadProgress?.total
+    ? Math.round(
+        (bulkUploadProgress.uploaded / bulkUploadProgress.total) * 100,
+      )
     : 0;
 
   const toggleSongSelection = (songId: string) => {
@@ -1041,6 +1097,110 @@ function SongList() {
             onCancel={() => setBulkEditOpen(false)}
             onSubmit={(values) => bulkUpdateMutation.mutate(values)}
           />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={bulkUploadProgress !== null}
+        onOpenChange={(open) => {
+          if (!open && bulkUploadProgress?.error) setBulkUploadProgress(null);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          onEscapeKeyDown={(event) => {
+            if (!bulkUploadProgress?.error) event.preventDefault();
+          }}
+          onInteractOutside={(event) => event.preventDefault()}
+          className="overflow-hidden border-[#00E625]/30 bg-[#151515] p-0 text-white shadow-2xl shadow-[#00E625]/10 sm:max-w-lg"
+        >
+          <div className="relative px-6 pb-7 pt-8 sm:px-8">
+            <div className="absolute inset-x-0 top-0 h-1 bg-neutral-800">
+              <div
+                className={`h-full transition-[width] duration-500 ease-out ${
+                  bulkUploadProgress?.error ? "bg-rose-500" : "bg-[#00E625]"
+                }`}
+                style={{ width: `${bulkUploadPercent}%` }}
+              />
+            </div>
+
+            <DialogHeader className="items-center text-center sm:text-center">
+              <span
+                className={`mb-2 flex h-16 w-16 items-center justify-center rounded-2xl border ${
+                  bulkUploadProgress?.error
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-400"
+                    : "border-[#00E625]/30 bg-[#00E625]/10 text-[#00E625]"
+                }`}
+              >
+                {bulkUploadProgress?.error ? (
+                  <AlertTriangle className="h-8 w-8" />
+                ) : (
+                  <Upload className="h-8 w-8 animate-pulse" />
+                )}
+              </span>
+              <DialogTitle className="text-2xl">
+                {bulkUploadProgress?.error
+                  ? "Upload interrupted"
+                  : "Uploading your songs"}
+              </DialogTitle>
+              <DialogDescription className="max-w-sm text-neutral-400">
+                {bulkUploadProgress?.error
+                  ? bulkUploadProgress.error
+                  : "Please keep this page open. Your songs are being sent in smaller, reliable batches."}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="mt-7 rounded-2xl border border-neutral-800 bg-black/30 p-5">
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <p className="text-sm text-neutral-400">Upload progress</p>
+                  <p className="mt-1 text-sm font-medium text-neutral-200">
+                    {bulkUploadProgress?.uploaded ?? 0} of{" "}
+                    {bulkUploadProgress?.total ?? 0} songs sent
+                  </p>
+                </div>
+                <p
+                  className={`text-4xl font-black tabular-nums ${
+                    bulkUploadProgress?.error
+                      ? "text-rose-400"
+                      : "text-[#00E625]"
+                  }`}
+                >
+                  {bulkUploadPercent}%
+                </p>
+              </div>
+              <div className="mt-4 h-3 overflow-hidden rounded-full bg-neutral-800">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                    bulkUploadProgress?.error ? "bg-rose-500" : "bg-[#00E625]"
+                  }`}
+                  style={{ width: `${bulkUploadPercent}%` }}
+                />
+              </div>
+              <div className="mt-3 flex items-center justify-between text-xs text-neutral-500">
+                <span>10 songs per batch</span>
+                <span>
+                  Batch {bulkUploadProgress?.currentBatch ?? 0} of{" "}
+                  {bulkUploadProgress?.totalBatches ?? 0}
+                </span>
+              </div>
+            </div>
+
+            {bulkUploadProgress?.error ? (
+              <button
+                type="button"
+                onClick={() => setBulkUploadProgress(null)}
+                className="mt-5 w-full rounded-full bg-white px-5 py-3 text-sm font-bold text-black transition-colors hover:bg-neutral-200"
+              >
+                Close
+              </button>
+            ) : (
+              <p className="mt-5 flex items-center justify-center gap-2 text-xs text-neutral-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00E625]" />
+                Upload continues automatically
+              </p>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
 
