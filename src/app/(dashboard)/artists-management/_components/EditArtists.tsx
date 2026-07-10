@@ -8,6 +8,7 @@ import type { Artist } from "./types";
 
 interface EditArtistsProps {
   artistId: string;
+  initialArtist?: Artist;
   accessToken: string;
   onCancel: () => void;
   onSuccess: () => void;
@@ -25,16 +26,51 @@ function getApiBaseUrl() {
   return baseUrl.replace(/\/$/, "");
 }
 
-function EditArtists({ artistId, accessToken, onCancel, onSuccess }: EditArtistsProps) {
+function getImageSources(image?: string, imageKey?: string) {
+  const normalizedKey = imageKey?.replace(/^\/+/, "");
+  const normalizedImage = image?.replace(/^\/+/, "");
+  const sources = [
+    image,
+    image && !/^https?:\/\//i.test(image)
+      ? `https://cdn.beatboksmusic.com/${normalizedImage}`
+      : undefined,
+    normalizedKey
+      ? `https://cdn.beatboksmusic.com/${normalizedKey}`
+      : undefined,
+    normalizedKey
+      ? `https://larsfalck-media.s3.ap-south-1.amazonaws.com/${normalizedKey}`
+      : undefined,
+    normalizedKey
+      ? `https://larsfalck-media1.s3.eu-north-1.amazonaws.com/${normalizedKey}`
+      : undefined,
+  ].filter((source): source is string => Boolean(source));
+
+  return Array.from(new Set(sources));
+}
+
+function EditArtists({
+  artistId,
+  initialArtist,
+  accessToken,
+  onCancel,
+  onSuccess,
+}: EditArtistsProps) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [imageFile, setImageFile] = useState<File>();
-  const [imagePreview, setImagePreview] = useState<string>();
+  const [imageSources, setImageSources] = useState<string[]>([]);
+  const [imageSourceIndex, setImageSourceIndex] = useState(0);
+  const imagePreview = imageSources[imageSourceIndex];
+  const [coverImageFile, setCoverImageFile] = useState<File>();
+  const [coverImageSources, setCoverImageSources] = useState<string[]>([]);
+  const [coverImageSourceIndex, setCoverImageSourceIndex] = useState(0);
+  const coverImagePreview = coverImageSources[coverImageSourceIndex];
 
   const artistQuery = useQuery({
     queryKey: ["artist", artistId],
     enabled: Boolean(accessToken && artistId),
+    initialData: initialArtist,
     queryFn: async () => {
       const response = await fetch(`${getApiBaseUrl()}/artist/${artistId}`, {
         headers: {
@@ -56,8 +92,19 @@ function EditArtists({ artistId, accessToken, onCancel, onSuccess }: EditArtists
     if (!artistQuery.data) return;
     setName(artistQuery.data.name || "");
     setDescription(artistQuery.data.description || "");
-    setImagePreview(artistQuery.data.image);
+    setImageSources(
+      getImageSources(artistQuery.data.image, artistQuery.data.imageKey),
+    );
+    setImageSourceIndex(0);
     setImageFile(undefined);
+    setCoverImageSources(
+      getImageSources(
+        artistQuery.data.coverImage,
+        artistQuery.data.coverImageKey,
+      ),
+    );
+    setCoverImageSourceIndex(0);
+    setCoverImageFile(undefined);
   }, [artistQuery.data]);
 
   const editArtistMutation = useMutation({
@@ -66,6 +113,7 @@ function EditArtists({ artistId, accessToken, onCancel, onSuccess }: EditArtists
       formData.append("name", name.trim());
       formData.append("description", description.trim());
       if (imageFile) formData.append("image", imageFile);
+      if (coverImageFile) formData.append("coverImage", coverImageFile);
 
       const response = await fetch(`${getApiBaseUrl()}/artist/${artistId}`, {
         method: "PUT",
@@ -102,13 +150,36 @@ function EditArtists({ artistId, accessToken, onCancel, onSuccess }: EditArtists
 
     setImageFile(file);
     const reader = new FileReader();
-    reader.onloadend = () => setImagePreview(reader.result as string);
+    reader.onloadend = () => {
+      setImageSources([reader.result as string]);
+      setImageSourceIndex(0);
+    };
     reader.readAsDataURL(file);
   };
 
   const removeImage = () => {
     setImageFile(undefined);
-    setImagePreview(undefined);
+    setImageSources([]);
+    setImageSourceIndex(0);
+  };
+
+  const handleCoverImageChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setCoverImageFile(file);
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setCoverImageSources([reader.result as string]);
+      setCoverImageSourceIndex(0);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const removeCoverImage = () => {
+    setCoverImageFile(undefined);
+    setCoverImageSources([]);
+    setCoverImageSourceIndex(0);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -160,7 +231,23 @@ function EditArtists({ artistId, accessToken, onCancel, onSuccess }: EditArtists
         <div className="relative flex h-40 items-center justify-center overflow-hidden rounded-md border border-dashed border-neutral-600 bg-[#1d1d1d]">
           {imagePreview ? (
             <>
-              <img src={imagePreview} alt={`${name || "Artist"} preview`} className="h-full w-full object-cover" />
+              <img
+                src={imagePreview}
+                alt={`${name || "Artist"} preview`}
+                className="h-full w-full object-cover"
+                onError={() => setImageSourceIndex((current) => current + 1)}
+              />
+              <label className="absolute inset-x-3 bottom-3 flex cursor-pointer items-center justify-center gap-2 rounded-md bg-black/75 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-black/90">
+                <Upload className="h-4 w-4 text-[#00E625]" />
+                Replace artist image
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  disabled={disabled}
+                  onChange={handleImageChange}
+                  className="hidden"
+                />
+              </label>
               <button
                 type="button"
                 onClick={removeImage}
@@ -182,6 +269,58 @@ function EditArtists({ artistId, accessToken, onCancel, onSuccess }: EditArtists
                 accept="image/png,image/jpeg"
                 disabled={disabled}
                 onChange={handleImageChange}
+                className="hidden"
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <span className="text-sm font-medium">Cover Image</span>
+        <div className="relative flex h-40 items-center justify-center overflow-hidden rounded-md border border-dashed border-neutral-600 bg-[#1d1d1d]">
+          {coverImagePreview ? (
+            <>
+              <img
+                src={coverImagePreview}
+                alt={`${name || "Artist"} cover preview`}
+                className="h-full w-full object-cover"
+                onError={() =>
+                  setCoverImageSourceIndex((current) => current + 1)
+                }
+              />
+              <label className="absolute inset-x-3 bottom-3 flex cursor-pointer items-center justify-center gap-2 rounded-md bg-black/75 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-black/90">
+                <Upload className="h-4 w-4 text-[#00E625]" />
+                Replace cover image
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  disabled={disabled}
+                  onChange={handleCoverImageChange}
+                  className="hidden"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={removeCoverImage}
+                aria-label="Remove artist cover image preview"
+                disabled={disabled}
+                className="absolute right-3 top-3 rounded-full bg-black/70 p-2 text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </>
+          ) : (
+            <label className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-3 text-sm text-neutral-400 hover:text-white">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#00E625]/10 text-[#00E625]">
+                <Upload className="h-5 w-5" />
+              </span>
+              Upload artist cover image (JPG, PNG)
+              <input
+                type="file"
+                accept="image/png,image/jpeg"
+                disabled={disabled}
+                onChange={handleCoverImageChange}
                 className="hidden"
               />
             </label>

@@ -9,6 +9,8 @@ export interface Artist {
   description: string;
   image?: string;
   imageKey?: string;
+  coverImage?: string;
+  coverImageKey?: string;
   status?: "active" | "inactive" | string;
   createdAt?: string;
   updatedAt?: string;
@@ -20,4 +22,5 @@ export interface ArtistFormValues {
   name: string;
   description: string;
   image?: File;
+  coverImage?: File;
 }

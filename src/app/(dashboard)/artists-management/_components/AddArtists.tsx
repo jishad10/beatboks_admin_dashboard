@@ -30,6 +30,8 @@ function AddArtists({ accessToken, onCancel, onSuccess }: AddArtistsProps) {
   const [description, setDescription] = useState("");
   const [imageFile, setImageFile] = useState<File>();
   const [imagePreview, setImagePreview] = useState<string>();
+  const [coverImageFile, setCoverImageFile] = useState<File>();
+  const [coverImagePreview, setCoverImagePreview] = useState<string>();
 
   const addArtistMutation = useMutation({
     mutationFn: async () => {
@@ -37,6 +39,7 @@ function AddArtists({ accessToken, onCancel, onSuccess }: AddArtistsProps) {
       formData.append("name", name.trim());
       formData.append("description", description.trim());
       if (imageFile) formData.append("image", imageFile);
+      if (coverImageFile) formData.append("coverImage", coverImageFile);
 
       const response = await fetch(`${getApiBaseUrl()}/artist`, {
         method: "POST",
@@ -77,6 +80,21 @@ function AddArtists({ accessToken, onCancel, onSuccess }: AddArtistsProps) {
   const removeImage = () => {
     setImageFile(undefined);
     setImagePreview(undefined);
+  };
+
+  const handleCoverImageChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setCoverImageFile(file);
+    const reader = new FileReader();
+    reader.onloadend = () => setCoverImagePreview(reader.result as string);
+    reader.readAsDataURL(file);
+  };
+
+  const removeCoverImage = () => {
+    setCoverImageFile(undefined);
+    setCoverImagePreview(undefined);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -144,6 +162,44 @@ function AddArtists({ accessToken, onCancel, onSuccess }: AddArtistsProps) {
                 accept="image/png,image/jpeg"
                 disabled={addArtistMutation.isPending}
                 onChange={handleImageChange}
+                className="hidden"
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <span className="text-sm font-medium">Cover Image</span>
+        <div className="relative flex h-40 items-center justify-center overflow-hidden rounded-md border border-dashed border-neutral-600 bg-[#1d1d1d]">
+          {coverImagePreview ? (
+            <>
+              <img
+                src={coverImagePreview}
+                alt="Artist cover preview"
+                className="h-full w-full object-cover"
+              />
+              <button
+                type="button"
+                onClick={removeCoverImage}
+                aria-label="Remove artist cover image"
+                disabled={addArtistMutation.isPending}
+                className="absolute right-3 top-3 rounded-full bg-black/70 p-2 text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </>
+          ) : (
+            <label className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-3 text-sm text-neutral-400 hover:text-white">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#00E625]/10 text-[#00E625]">
+                <Upload className="h-5 w-5" />
+              </span>
+              Upload artist cover image (JPG, PNG)
+              <input
+                type="file"
+                accept="image/png,image/jpeg"
+                disabled={addArtistMutation.isPending}
+                onChange={handleCoverImageChange}
                 className="hidden"
               />
             </label>

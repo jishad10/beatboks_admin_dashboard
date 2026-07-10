@@ -177,19 +177,37 @@ async function fetchOptions(path: string, accessToken?: string) {
   return data.data;
 }
 
-async function fetchQueueStats(accessToken?: string) {
-  const response = await fetch(`${getApiBaseUrl()}/song/queue/stats`, {
-    headers: authHeaders(accessToken),
-  });
-  const data = (await response
-    .json()
-    .catch(() => null)) as ApiResponse<QueueStats> | null;
+async function fetchUploadQueueStats(
+  jobIds: Array<string | number>,
+  accessToken?: string,
+) {
+  const statuses = await Promise.all(
+    jobIds.map(async (jobId) => {
+      const response = await fetch(
+        `${getApiBaseUrl()}/song/job/${jobId}/status`,
+        { headers: authHeaders(accessToken) },
+      );
+      const data = (await response.json().catch(() => null)) as ApiResponse<{
+        state: string;
+      }> | null;
 
-  if (!response.ok || data?.success === false || !data?.data) {
-    throw new Error(data?.message || "Unable to load queue stats.");
-  }
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load upload status.");
+      }
+      return data.data.state;
+    }),
+  );
 
-  return data.data;
+  return statuses.reduce<QueueStats>(
+    (stats, state) => {
+      if (state === "completed") stats.completed += 1;
+      else if (state === "failed") stats.failed += 1;
+      else if (state === "active") stats.active += 1;
+      else stats.waiting += 1;
+      return stats;
+    },
+    { waiting: 0, active: 0, completed: 0, failed: 0 },
+  );
 }
 
 function QueueStatCard({
@@ -329,9 +347,16 @@ function SongList() {
   });
 
   const queueStatsQuery = useQuery({
-    queryKey: ["song-queue-stats", accessToken],
-    enabled: Boolean(accessToken && bulkQueueOpen),
-    queryFn: () => fetchQueueStats(accessToken),
+    queryKey: [
+      "song-queue-stats",
+      accessToken,
+      bulkUploadSummary?.jobIds.join(","),
+    ],
+    enabled: Boolean(
+      accessToken && bulkQueueOpen && bulkUploadSummary?.jobIds.length,
+    ),
+    queryFn: () =>
+      fetchUploadQueueStats(bulkUploadSummary?.jobIds ?? [], accessToken),
     refetchInterval: (query) => {
       const stats = query.state.data as QueueStats | undefined;
       if (!bulkQueueOpen) return false;

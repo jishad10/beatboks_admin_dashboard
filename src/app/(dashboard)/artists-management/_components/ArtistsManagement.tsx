@@ -70,7 +70,26 @@ function getArtistImageUrls(artist: Artist) {
     artist.imageKey
       ? `https://larsfalck-media1.s3.eu-north-1.amazonaws.com/${artist.imageKey}`
       : undefined,
-    artist.imageKey ? `https://cdn.beatboksmusic.com/${artist.imageKey}` : undefined,
+    artist.imageKey
+      ? `https://cdn.beatboksmusic.com/${artist.imageKey}`
+      : undefined,
+  ].filter((url): url is string => Boolean(url));
+
+  return Array.from(new Set(urls));
+}
+
+function getArtistCoverUrls(artist: Artist) {
+  const urls = [
+    artist.coverImage,
+    artist.coverImageKey
+      ? `https://cdn.beatboksmusic.com/${artist.coverImageKey}`
+      : undefined,
+    artist.coverImageKey
+      ? `https://larsfalck-media.s3.ap-south-1.amazonaws.com/${artist.coverImageKey}`
+      : undefined,
+    artist.coverImageKey
+      ? `https://larsfalck-media1.s3.eu-north-1.amazonaws.com/${artist.coverImageKey}`
+      : undefined,
   ].filter((url): url is string => Boolean(url));
 
   return Array.from(new Set(urls));
@@ -102,6 +121,32 @@ function ArtistImage({ artist }: { artist: Artist }) {
       unoptimized
       onError={() => setImageIndex((currentIndex) => currentIndex + 1)}
       className="h-9 w-9 rounded-lg object-cover"
+    />
+  );
+}
+
+function ArtistCoverImage({ artist }: { artist: Artist }) {
+  const imageUrls = useMemo(() => getArtistCoverUrls(artist), [artist]);
+  const [imageIndex, setImageIndex] = useState(0);
+  const imageUrl = imageUrls[imageIndex];
+
+  useEffect(() => {
+    setImageIndex(0);
+  }, [artist._id, artist.coverImage, artist.coverImageKey]);
+
+  if (!imageUrl) {
+    return <span className="text-xs text-neutral-500">No cover</span>;
+  }
+
+  return (
+    <Image
+      src={imageUrl}
+      alt={`${artist.name} cover`}
+      width={88}
+      height={44}
+      unoptimized
+      onError={() => setImageIndex((currentIndex) => currentIndex + 1)}
+      className="h-[44px] w-[44px] rounded-lg object-cover"
     />
   );
 }
@@ -147,6 +192,9 @@ function ArtistTableSkeleton({ rows = 5 }: { rows?: number }) {
             <div className="h-9 w-9 animate-pulse rounded-lg bg-neutral-800" />
           </td>
           <td className="px-5 py-[18px]">
+            <div className="h-11 w-[88px] animate-pulse rounded-lg bg-neutral-800" />
+          </td>
+          <td className="px-5 py-[18px]">
             <div className="h-4 w-36 animate-pulse rounded-full bg-neutral-800" />
           </td>
           <td className="px-5 py-[18px]">
@@ -167,7 +215,8 @@ function ArtistTableSkeleton({ rows = 5 }: { rows?: number }) {
 
 function ArtistsManagement() {
   const { data: session } = useSession();
-  const accessToken = (session?.user as { accessToken?: string } | undefined)?.accessToken;
+  const accessToken = (session?.user as { accessToken?: string } | undefined)
+    ?.accessToken;
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
@@ -191,13 +240,18 @@ function ArtistsManagement() {
         params.set("search", search.trim());
       }
 
-      const response = await fetch(`${getApiBaseUrl()}/artist?${params.toString()}`, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
+      const response = await fetch(
+        `${getApiBaseUrl()}/artist?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      });
+      );
 
-      const data = (await response.json().catch(() => null)) as ApiResponse<ArtistsData> | null;
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<ArtistsData> | null;
 
       if (!response.ok || data?.success === false || !data?.data) {
         throw new Error(data?.message || "Unable to load artists.");
@@ -211,13 +265,18 @@ function ArtistsManagement() {
     queryKey: ["artist", viewingArtistId],
     enabled: Boolean(accessToken && viewingArtistId),
     queryFn: async () => {
-      const response = await fetch(`${getApiBaseUrl()}/artist/${viewingArtistId}`, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
+      const response = await fetch(
+        `${getApiBaseUrl()}/artist/${viewingArtistId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
-      });
+      );
 
-      const data = (await response.json().catch(() => null)) as ApiResponse<Artist> | null;
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<Artist> | null;
 
       if (!response.ok || data?.success === false || !data?.data) {
         throw new Error(data?.message || "Unable to load artist.");
@@ -238,7 +297,9 @@ function ArtistsManagement() {
         },
       });
 
-      const data = (await response.json().catch(() => null)) as ApiResponse<unknown> | null;
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
 
       if (!response.ok || data?.success === false) {
         throw new Error(data?.message || "Unable to delete artist.");
@@ -252,7 +313,9 @@ function ArtistsManagement() {
       setDeletingArtist(null);
     },
     onError: (error: unknown) => {
-      toast.error(error instanceof Error ? error.message : "Unable to delete artist.");
+      toast.error(
+        error instanceof Error ? error.message : "Unable to delete artist.",
+      );
     },
   });
 
@@ -269,12 +332,18 @@ function ArtistsManagement() {
     const query = search.trim().toLowerCase();
     if (!query) return artists;
 
-    return artists.filter((artist) => artist.name.toLowerCase().includes(query));
+    return artists.filter((artist) =>
+      artist.name.toLowerCase().includes(query),
+    );
   }, [artists, search]);
 
   const viewingArtist = useMemo(
     () => artists.find((artist) => artist._id === viewingArtistId),
     [artists, viewingArtistId],
+  );
+  const editingArtist = useMemo(
+    () => artists.find((artist) => artist._id === editingArtistId),
+    [artists, editingArtistId],
   );
 
   useEffect(() => {
@@ -312,9 +381,10 @@ function ArtistsManagement() {
           <table className="w-full min-w-[720px] border-collapse text-left text-[15px]">
             <thead>
               <tr className="border-b border-neutral-700 bg-[#00EF011A] text-sm font-semibold text-neutral-100">
-                <th className="w-[20%] px-5 py-4 font-semibold">Image</th>
-                <th className="w-[34%] px-5 py-4 font-semibold">Artist</th>
-                <th className="w-[20%] px-5 py-4 text-center font-semibold">
+                <th className="w-[12%] px-5 py-4 font-semibold">Image</th>
+                <th className="w-[18%] px-5 py-4 font-semibold">Cover Image</th>
+                <th className="w-[26%] px-5 py-4 font-semibold">Artist</th>
+                <th className="w-[18%] px-5 py-4 text-center font-semibold">
                   Songs
                 </th>
                 <th className="w-[26%] px-5 py-4 text-center font-semibold">
@@ -328,7 +398,10 @@ function ArtistsManagement() {
                 <ArtistTableSkeleton rows={itemsPerPage} />
               ) : artistsQuery.error ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-12 text-center text-base text-rose-400">
+                  <td
+                    colSpan={5}
+                    className="px-5 py-12 text-center text-base text-rose-400"
+                  >
                     {artistsQuery.error instanceof Error
                       ? artistsQuery.error.message
                       : "Unable to load artists."}
@@ -342,6 +415,9 @@ function ArtistsManagement() {
                   >
                     <td className="px-5 py-[18px]">
                       <ArtistImage artist={artist} />
+                    </td>
+                    <td className="px-5 py-[18px]">
+                      <ArtistCoverImage artist={artist} />
                     </td>
                     <td className="whitespace-nowrap px-5 py-[18px] font-medium text-neutral-100">
                       {artist.name}
@@ -381,7 +457,10 @@ function ArtistsManagement() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={4} className="px-5 py-12 text-center text-base text-neutral-400">
+                  <td
+                    colSpan={5}
+                    className="px-5 py-12 text-center text-base text-neutral-400"
+                  >
                     No artists found.
                   </td>
                 </tr>
@@ -401,12 +480,22 @@ function ArtistsManagement() {
       />
 
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-        <DialogContent showCloseButton={false} className="max-h-[92vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl">
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[92vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+        >
           <DialogHeader>
             <DialogTitle className="text-2xl">Add New Artist</DialogTitle>
-            <DialogDescription className="sr-only">Create a new artist profile.</DialogDescription>
+            <DialogDescription className="sr-only">
+              Create a new artist profile.
+            </DialogDescription>
           </DialogHeader>
-          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]" aria-label="Close add artist dialog">x</DialogClose>
+          <DialogClose
+            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]"
+            aria-label="Close add artist dialog"
+          >
+            x
+          </DialogClose>
           {accessToken ? (
             <AddArtists
               accessToken={accessToken}
@@ -419,17 +508,31 @@ function ArtistsManagement() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={editingArtistId !== null} onOpenChange={(open) => !open && setEditingArtistId(null)}>
-        <DialogContent showCloseButton={false} className="max-h-[92vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl">
+      <Dialog
+        open={editingArtistId !== null}
+        onOpenChange={(open) => !open && setEditingArtistId(null)}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[92vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl"
+        >
           <DialogHeader>
             <DialogTitle className="text-2xl">Edit Artist</DialogTitle>
-            <DialogDescription className="sr-only">Update artist information.</DialogDescription>
+            <DialogDescription className="sr-only">
+              Update artist information.
+            </DialogDescription>
           </DialogHeader>
-          <DialogClose className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]" aria-label="Close edit artist dialog">x</DialogClose>
+          <DialogClose
+            className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-bl-xl bg-[#00E625] text-2xl text-black hover:bg-[#00cc21]"
+            aria-label="Close edit artist dialog"
+          >
+            x
+          </DialogClose>
           {editingArtistId && accessToken ? (
             <EditArtists
               key={editingArtistId}
               artistId={editingArtistId}
+              initialArtist={editingArtist}
               accessToken={accessToken}
               onCancel={() => setEditingArtistId(null)}
               onSuccess={() => setEditingArtistId(null)}
@@ -440,11 +543,16 @@ function ArtistsManagement() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={viewingArtistId !== null} onOpenChange={(open) => !open && setViewingArtistId(null)}>
+      <Dialog
+        open={viewingArtistId !== null}
+        onOpenChange={(open) => !open && setViewingArtistId(null)}
+      >
         <DialogContent className="max-h-[90vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>View Artist</DialogTitle>
-            <DialogDescription className="sr-only">View complete artist details.</DialogDescription>
+            <DialogDescription className="sr-only">
+              View complete artist details.
+            </DialogDescription>
           </DialogHeader>
           {singleArtistQuery.isLoading ? (
             <div className="space-y-4 border-t border-neutral-700 pt-5">
