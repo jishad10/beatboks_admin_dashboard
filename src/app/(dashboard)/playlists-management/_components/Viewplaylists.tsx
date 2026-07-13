@@ -1,7 +1,17 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Clock3, Music2, Pause, Play, Plus, Search, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock3,
+  GripVertical,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
@@ -35,6 +45,8 @@ interface ViewPlaylistsProps {
   onAddSong: (songId: string) => void;
   onBulkAddSongs: (songIds: string[]) => void;
   onRemoveSong: (songId: string) => void;
+  onReorderSongs: (songIds: string[]) => void;
+  isReorderingSongs?: boolean;
   addingSongId?: string;
   removingSongId?: string;
   bulkAddingSongs?: boolean;
@@ -102,15 +114,35 @@ function ViewPlaylists({
   onAddSong,
   onBulkAddSongs,
   onRemoveSong,
+  onReorderSongs,
+  isReorderingSongs = false,
   addingSongId,
   removingSongId,
   bulkAddingSongs = false,
 }: ViewPlaylistsProps) {
   const [playingSongId, setPlayingSongId] = useState<string | null>(null);
+  const [playlistSongsPage, setPlaylistSongsPage] = useState(1);
+  const [orderedPlaylistSongs, setOrderedPlaylistSongs] = useState(() =>
+    realPlaylistSongs(playlist),
+  );
+  const [draggedSongId, setDraggedSongId] = useState<string | null>(null);
   const [selectedLibrarySongIds, setSelectedLibrarySongIds] = useState<string[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const selectedIds = useMemo(() => playlistSongIds(playlist), [playlist]);
   const currentSongs = useMemo(() => realPlaylistSongs(playlist), [playlist]);
+  const playlistSongsLimit = 20;
+  const playlistSongsTotalPages = Math.max(
+    1,
+    Math.ceil(orderedPlaylistSongs.length / playlistSongsLimit),
+  );
+  const visiblePlaylistSongsPage = Math.min(
+    playlistSongsPage,
+    playlistSongsTotalPages,
+  );
+  const visiblePlaylistSongs = orderedPlaylistSongs.slice(
+    (visiblePlaylistSongsPage - 1) * playlistSongsLimit,
+    visiblePlaylistSongsPage * playlistSongsLimit,
+  );
   const availableSongs = useMemo(() => songs, [songs]);
   const selectableSongIds = useMemo(
     () =>
@@ -133,6 +165,16 @@ function ViewPlaylists({
       audio?.pause();
     };
   }, []);
+
+  useEffect(() => {
+    setOrderedPlaylistSongs(currentSongs);
+  }, [currentSongs]);
+
+  useEffect(() => {
+    if (playlistSongsPage > playlistSongsTotalPages) {
+      setPlaylistSongsPage(playlistSongsTotalPages);
+    }
+  }, [playlistSongsPage, playlistSongsTotalPages]);
 
   useEffect(() => {
     setSelectedLibrarySongIds((current) =>
@@ -183,6 +225,23 @@ function ViewPlaylists({
     }
   };
 
+  const moveSong = (targetSongId: string) => {
+    if (!draggedSongId || draggedSongId === targetSongId || isReorderingSongs) {
+      return;
+    }
+
+    const nextSongs = [...orderedPlaylistSongs];
+    const sourceIndex = nextSongs.findIndex((song) => song._id === draggedSongId);
+    const targetIndex = nextSongs.findIndex((song) => song._id === targetSongId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+
+    const [movedSong] = nextSongs.splice(sourceIndex, 1);
+    nextSongs.splice(targetIndex, 0, movedSong);
+    setOrderedPlaylistSongs(nextSongs);
+    setDraggedSongId(null);
+    onReorderSongs(nextSongs.map((song) => song._id));
+  };
+
   return (
     <section className="w-full text-white">
       <audio ref={audioRef} onEnded={() => setPlayingSongId(null)} className="hidden" />
@@ -229,7 +288,10 @@ function ViewPlaylists({
         <div className="flex items-center justify-between border-b border-neutral-800 px-5 py-4">
           <div>
             <h3 className="text-lg font-semibold">Playlist Songs</h3>
-            <p className="text-xs text-neutral-500">Songs currently inside this playlist</p>
+            <p className="text-xs text-neutral-500">
+              Drag songs by the handle to change their order
+              {isReorderingSongs ? " · Saving..." : ""}
+            </p>
           </div>
           <Music2 className="h-5 w-5 text-[#00E625]" />
         </div>
@@ -237,6 +299,7 @@ function ViewPlaylists({
           <table className="w-full min-w-[760px] border-collapse text-sm">
             <thead>
               <tr className="border-b border-neutral-800 text-left text-xs text-neutral-400">
+                <th className="w-16 px-5 py-3 text-center">Order</th>
                 <th className="px-5 py-3">Title</th>
                 <th className="px-5 py-3">Album</th>
                 <th className="px-5 py-3 text-center"><Clock3 className="mx-auto h-4 w-4" /></th>
@@ -244,9 +307,40 @@ function ViewPlaylists({
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-800">
-              {currentSongs.length ? (
-                currentSongs.map((song) => (
-	                  <tr key={song._id} className="hover:bg-white/[0.025]">
+              {orderedPlaylistSongs.length ? (
+                visiblePlaylistSongs.map((song, index) => (
+	                  <tr
+                      key={song._id}
+                      draggable={!isReorderingSongs}
+                      onDragStart={(event) => {
+                        setDraggedSongId(song._id);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", song._id);
+                      }}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        moveSong(song._id);
+                      }}
+                      onDragEnd={() => setDraggedSongId(null)}
+                      className={`transition-colors hover:bg-white/[0.025] ${
+                        draggedSongId === song._id ? "opacity-40" : ""
+                      }`}
+                    >
+	                    <td className="px-5 py-3">
+                        <div className="flex items-center justify-center gap-2 text-neutral-500">
+                          <GripVertical className="h-5 w-5 cursor-grab active:cursor-grabbing" />
+                          <span>
+                            {(visiblePlaylistSongsPage - 1) *
+                              playlistSongsLimit +
+                              index +
+                              1}
+                          </span>
+                        </div>
+                      </td>
 	                    <td className="px-5 py-3">
 	                      <div className="flex items-center gap-3">
 	                        <button
@@ -286,13 +380,23 @@ function ViewPlaylists({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={4} className="py-10 text-center text-neutral-500">
+                  <td colSpan={5} className="py-10 text-center text-neutral-500">
                     No songs in this playlist yet.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+        </div>
+        <div className="px-5 pb-2">
+          <Pagination
+            page={visiblePlaylistSongsPage}
+            limit={playlistSongsLimit}
+            total={orderedPlaylistSongs.length}
+            currentCount={visiblePlaylistSongs.length}
+            onPageChange={setPlaylistSongsPage}
+            disabled={isReorderingSongs}
+          />
         </div>
       </div>
 

@@ -48,7 +48,7 @@ const navigation = [
     icon: CreditCard,
   },
   {
-    name: "Tags ",
+    name: "Tags Management",
     href: "/tags",
     icon: Tag,
   },

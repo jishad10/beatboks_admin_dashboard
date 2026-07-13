@@ -488,6 +488,56 @@ function Playlists() {
     },
   });
 
+  const reorderPlaylistSongsMutation = useMutation({
+    mutationFn: async ({
+      playlistId,
+      songIds,
+    }: {
+      playlistId: string;
+      songIds: string[];
+    }) => {
+      if (!accessToken) throw new Error("You are not authorized.");
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/playlist/${playlistId}/reorder`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ songIds }),
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<null> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to reorder playlist songs.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Playlist songs reordered successfully.");
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", selectedPlaylistId],
+      });
+    },
+    onError: async (error: unknown) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to reorder playlist songs.",
+      );
+      await queryClient.invalidateQueries({
+        queryKey: ["playlist", selectedPlaylistId],
+      });
+    },
+  });
+
   const bulkAddSongsMutation = useMutation({
     mutationFn: async ({
       playlist,
@@ -657,6 +707,13 @@ function Playlists() {
               playlistDetailsQuery.data &&
               removeSongMutation.mutate({ playlist: playlistDetailsQuery.data, songId })
             }
+            onReorderSongs={(songIds) =>
+              reorderPlaylistSongsMutation.mutate({
+                playlistId: playlistDetailsQuery.data._id,
+                songIds,
+              })
+            }
+            isReorderingSongs={reorderPlaylistSongsMutation.isPending}
             addingSongId={
               workingSong?.action === "add" ? workingSong.id : undefined
             }

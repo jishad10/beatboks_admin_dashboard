@@ -9,7 +9,7 @@ import Pagination from "@/reusable/Pagination";
 import DeleteModal from "@/reusable/DeleteModal";
 import AddAlbums from "./AddAlbums";
 import EditAlbums from "./EditAlbums";
-import ViewAlbums from "./ViewAlbums";
+import AlbumDetailsView from "./AlbumDetails";
 import {
   Dialog,
   DialogClose,
@@ -18,7 +18,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { Album } from "./types";
+import type {
+  Album,
+  AlbumDetails,
+  AlbumSong,
+  AlbumSongsData,
+} from "./types";
 
 interface PaginationInfo {
   currentPage: number;
@@ -45,7 +50,7 @@ interface ApiResponse<T> {
   };
 }
 
-type AlbumResponseData = Album | { album: Album };
+type AlbumResponseData = Album | AlbumDetails;
 type AlbumArtistRef = NonNullable<Album["artists"]>[number];
 
 function getApiBaseUrl() {
@@ -74,8 +79,19 @@ function displayDate(date?: string) {
   }).format(parsedDate);
 }
 
-function albumFromResponse(data: AlbumResponseData) {
-  return "album" in data ? data.album : data;
+function albumDetailsFromResponse(data: AlbumResponseData): AlbumDetails {
+  if ("album" in data) return data;
+
+  return {
+    album: data,
+    songs: [],
+    songCount: data.songCount ?? 0,
+    artists: (data.artists ?? []).filter(
+      (artist): artist is Exclude<AlbumArtistRef, string> =>
+        typeof artist !== "string",
+    ),
+    artistCount: data.artists?.length ?? 0,
+  };
 }
 
 function artistName(artist: AlbumArtistRef) {
@@ -129,6 +145,9 @@ function AlbumsList() {
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
   const [viewingAlbumId, setViewingAlbumId] = useState<string | null>(null);
+  const [songSearch, setSongSearch] = useState("");
+  const [songPage, setSongPage] = useState(1);
+  const [songLimit, setSongLimit] = useState(10);
   const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
   const [deletingAlbum, setDeletingAlbum] = useState<Album | null>(null);
   const limit = 5;
@@ -188,7 +207,216 @@ function AlbumsList() {
         throw new Error(data?.message || "Unable to load album.");
       }
 
-      return albumFromResponse(data.data);
+      return albumDetailsFromResponse(data.data);
+    },
+  });
+
+  const songsQuery = useQuery({
+    queryKey: ["songs", "album-library", songPage, songLimit, songSearch],
+    enabled: Boolean(accessToken && viewingAlbumId),
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(songPage),
+        limit: String(songLimit),
+      });
+      if (songSearch.trim()) params.set("search", songSearch.trim());
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/song?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<AlbumSongsData> | null;
+
+      if (!response.ok || data?.success === false || !data?.data) {
+        throw new Error(data?.message || "Unable to load songs.");
+      }
+
+      return data;
+    },
+  });
+
+  const addSongsMutation = useMutation({
+    mutationFn: async (songs: AlbumSong[]) => {
+      if (!accessToken || !viewingAlbumId) {
+        throw new Error("You are not authorized.");
+      }
+      if (!songs.length) throw new Error("Select at least one song.");
+
+      await Promise.all(
+        songs.map(async (song) => {
+          const albumIds = Array.from(
+            new Set([
+              ...(song.albums ?? []).map((album) => album._id),
+              viewingAlbumId,
+            ]),
+          );
+          const formData = new FormData();
+          albumIds.forEach((albumId) => formData.append("albums", albumId));
+
+          const response = await fetch(`${getApiBaseUrl()}/song/${song._id}`, {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: formData,
+          });
+
+          const data = (await response
+            .json()
+            .catch(() => null)) as ApiResponse<unknown> | null;
+
+          if (!response.ok || data?.success === false) {
+            throw new Error(data?.message || `Unable to add ${song.name}.`);
+          }
+        }),
+      );
+
+      return songs.length;
+    },
+    onSuccess: async (count) => {
+      toast.success(
+        `${count} song${count === 1 ? "" : "s"} added to the album successfully.`,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["album", viewingAlbumId] }),
+        queryClient.invalidateQueries({ queryKey: ["albums"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["songs", "album-library"],
+        }),
+      ]);
+    },
+    onError: async (error: unknown) => {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to add songs.",
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["album", viewingAlbumId] }),
+        queryClient.invalidateQueries({ queryKey: ["albums"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["songs", "album-library"],
+        }),
+      ]);
+    },
+  });
+
+  const reorderSongsMutation = useMutation({
+    mutationFn: async (songIds: string[]) => {
+      if (!accessToken || !viewingAlbumId) {
+        throw new Error("You are not authorized.");
+      }
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/album/${viewingAlbumId}/reorder`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ songIds }),
+        },
+      );
+
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<null> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to reorder album songs.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Album songs reordered successfully.");
+      await queryClient.invalidateQueries({
+        queryKey: ["album", viewingAlbumId],
+      });
+    },
+    onError: async (error: unknown) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to reorder album songs.",
+      );
+      await queryClient.invalidateQueries({
+        queryKey: ["album", viewingAlbumId],
+      });
+    },
+  });
+
+  const removeSongMutation = useMutation({
+    mutationFn: async (songId: string) => {
+      if (!accessToken || !viewingAlbumId) {
+        throw new Error("You are not authorized.");
+      }
+
+      const songResponse = await fetch(`${getApiBaseUrl()}/song/${songId}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      const songData = (await songResponse
+        .json()
+        .catch(() => null)) as ApiResponse<AlbumSong> | null;
+
+      if (!songResponse.ok || songData?.success === false || !songData?.data) {
+        throw new Error(songData?.message || "Unable to load the song.");
+      }
+
+      const remainingAlbumIds = (songData.data.albums ?? [])
+        .map((album) => album._id)
+        .filter((albumId) => albumId !== viewingAlbumId);
+
+      const formData = new FormData();
+      if (remainingAlbumIds.length) {
+        remainingAlbumIds.forEach((albumId) =>
+          formData.append("albums", albumId),
+        );
+      } else {
+        formData.append("albums", "");
+      }
+
+      const response = await fetch(`${getApiBaseUrl()}/song/${songId}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: formData,
+      });
+      const data = (await response
+        .json()
+        .catch(() => null)) as ApiResponse<unknown> | null;
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.message || "Unable to remove the song.");
+      }
+
+      return data;
+    },
+    onSuccess: async (data) => {
+      toast.success(data?.message || "Song removed from the album.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["album", viewingAlbumId] }),
+        queryClient.invalidateQueries({ queryKey: ["albums"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["songs", "album-library"],
+        }),
+      ]);
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to remove the song.",
+      );
     },
   });
 
@@ -247,12 +475,69 @@ function AlbumsList() {
     );
   }, [albums, search]);
 
-  const viewingAlbum = useMemo(
-    () => albums.find((album) => album._id === viewingAlbumId),
-    [albums, viewingAlbumId],
-  );
-
   useEffect(() => setPage(1), [search]);
+
+  useEffect(() => setSongPage(1), [songSearch, songLimit]);
+
+  const librarySongs = songsQuery.data?.data.songs ?? [];
+  const libraryTotal =
+    songsQuery.data?.data.paginationInfo?.totalData ??
+    songsQuery.data?.meta?.total ??
+    librarySongs.length;
+
+  if (viewingAlbumId) {
+    return (
+      <div className="w-full">
+        {singleAlbumQuery.isLoading ? (
+          <AlbumDetailsSkeleton />
+        ) : singleAlbumQuery.error ? (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-rose-300">
+            <button
+              type="button"
+              onClick={() => setViewingAlbumId(null)}
+              className="mb-4 cursor-pointer rounded-full border border-rose-400/40 px-4 py-2 text-sm"
+            >
+              Back to albums
+            </button>
+            <p>
+              {singleAlbumQuery.error instanceof Error
+                ? singleAlbumQuery.error.message
+                : "Unable to load album."}
+            </p>
+          </div>
+        ) : singleAlbumQuery.data ? (
+          <AlbumDetailsView
+            details={singleAlbumQuery.data}
+            librarySongs={librarySongs}
+            librarySongsLoading={songsQuery.isLoading}
+            librarySongsError={
+              songsQuery.error instanceof Error
+                ? songsQuery.error.message
+                : undefined
+            }
+            search={songSearch}
+            page={songPage}
+            limit={songLimit}
+            total={libraryTotal}
+            onSearchChange={setSongSearch}
+            onPageChange={setSongPage}
+            onLimitChange={setSongLimit}
+            onAddSongs={(songs) => addSongsMutation.mutate(songs)}
+            isAddingSongs={addSongsMutation.isPending}
+            onRemoveSong={(songId) => removeSongMutation.mutate(songId)}
+            removingSongId={
+              removeSongMutation.isPending
+                ? removeSongMutation.variables
+                : undefined
+            }
+            onBack={() => setViewingAlbumId(null)}
+            onReorder={(songIds) => reorderSongsMutation.mutate(songIds)}
+            isReordering={reorderSongsMutation.isPending}
+          />
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <section className="w-full font-sans text-white">
@@ -319,7 +604,15 @@ function AlbumsList() {
                         </span>
                       )}
                     </td>
-                    <td className="px-5 py-[18px] font-medium">{album.name}</td>
+                    <td className="px-5 py-[18px] font-medium">
+                      <button
+                        type="button"
+                        onClick={() => setViewingAlbumId(album._id)}
+                        className="max-w-[260px] cursor-pointer truncate text-left font-semibold hover:text-[#00E625]"
+                      >
+                        {album.name}
+                      </button>
+                    </td>
                     <td className="px-5 py-[18px]">
                       {albumArtistsText(album)}
                     </td>
@@ -443,45 +736,6 @@ function AlbumsList() {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={viewingAlbumId !== null}
-        onOpenChange={(open) => !open && setViewingAlbumId(null)}
-      >
-        <DialogContent className="max-h-[90vh] overflow-y-auto border-neutral-700 bg-[#191919] p-5 text-white sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>View Album</DialogTitle>
-            <DialogDescription className="sr-only">
-              View album details.
-            </DialogDescription>
-          </DialogHeader>
-          {singleAlbumQuery.isLoading ? (
-            <div className="space-y-4 border-t border-neutral-700 pt-5">
-              <div className="h-4 w-36 animate-pulse rounded-full bg-neutral-800" />
-              <div className="h-4 w-52 animate-pulse rounded-full bg-neutral-800" />
-              <div className="h-20 w-full animate-pulse rounded-md bg-neutral-800" />
-              <div className="h-32 w-32 animate-pulse rounded-md bg-neutral-800" />
-            </div>
-          ) : singleAlbumQuery.error ? (
-            <p className="border-t border-neutral-700 pt-5 text-sm text-rose-400">
-              {singleAlbumQuery.error instanceof Error
-                ? singleAlbumQuery.error.message
-                : "Unable to load album."}
-            </p>
-          ) : singleAlbumQuery.data ? (
-            <ViewAlbums
-              album={{
-                ...viewingAlbum,
-                ...singleAlbumQuery.data,
-                artists:
-                  singleAlbumQuery.data.artists ?? viewingAlbum?.artists ?? [],
-                songCount:
-                  singleAlbumQuery.data.songCount ?? viewingAlbum?.songCount,
-              }}
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
-
       <DeleteModal
         open={deletingAlbum !== null}
         onClose={() => setDeletingAlbum(null)}
@@ -492,6 +746,16 @@ function AlbumsList() {
         description={`Are you sure you want to delete ${deletingAlbum?.name || "this album"}? This action cannot be undone.`}
       />
     </section>
+  );
+}
+
+function AlbumDetailsSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="h-10 w-40 animate-pulse rounded-full bg-neutral-900" />
+      <div className="h-56 animate-pulse rounded-xl bg-neutral-900" />
+      <div className="h-96 animate-pulse rounded-xl bg-neutral-900" />
+    </div>
   );
 }
 
