@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   Activity,
+  ChevronUp,
   CreditCard,
   LayoutDashboard,
   ListMusic,
@@ -117,8 +118,10 @@ function getApiBaseUrl() {
 export function Sidebar({ open, setOpen }: SidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const user = session?.user as
     | {
         name?: string;
@@ -171,6 +174,29 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
     setIsLoggingOut(true);
     await signOut({ callbackUrl: "/signin" });
   };
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(event.target as Node)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setProfileMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
   return (
     <>
@@ -251,9 +277,51 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
           })}
         </nav>
 
-        {/* User and logout */}
-        <div className="border-t border-white/10 px-3 py-4">
-          <div className="mb-4 flex min-w-0 items-center gap-3 px-1">
+        {/* User menu */}
+        <div
+          ref={profileMenuRef}
+          className="relative border-t border-white/10 px-3 py-4"
+        >
+          {profileMenuOpen ? (
+            <div
+              role="menu"
+              aria-label="User menu"
+              className="absolute bottom-full left-3 right-3 z-50 mb-2 overflow-hidden rounded-lg border border-white/10 bg-[#242424] p-1.5 shadow-2xl shadow-black/50"
+            >
+              <Link
+                href="/settings"
+                role="menuitem"
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  setOpen(false);
+                }}
+                className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00EF01]/60"
+              >
+                <Settings className="h-4 w-4" />
+                Settings
+              </Link>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  setLogoutOpen(true);
+                }}
+                className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/60"
+              >
+                <LogOut className="h-4 w-4" />
+                Log out
+              </button>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => setProfileMenuOpen((current) => !current)}
+            aria-haspopup="menu"
+            aria-expanded={profileMenuOpen}
+            className="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-transparent px-2 py-2 text-left transition-colors hover:border-white/10 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00EF01]/60"
+          >
             <Avatar className="h-10 w-10 shrink-0 border border-white/15">
               <AvatarImage
                 src={profileImage}
@@ -264,23 +332,21 @@ export function Sidebar({ open, setOpen }: SidebarProps) {
               </AvatarFallback>
             </Avatar>
 
-            <div className="min-w-0 leading-tight">
-              <p className="truncate text-sm font-semibold text-white">
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-sm font-semibold text-white">
                 {displayName}
-              </p>
-              <p className="mt-1 truncate text-xs text-white/45">
+              </span>
+              <span className="mt-1 block truncate text-xs text-white/45">
                 {displayEmail}
-              </p>
-            </div>
-          </div>
+              </span>
+            </span>
 
-          <button
-            type="button"
-            onClick={() => setLogoutOpen(true)}
-            className="group flex w-full cursor-pointer items-center gap-2.5 rounded border border-red-500 px-4 py-3 text-sm font-medium text-red-500 transition-colors duration-200 hover:bg-red-500/10 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/60"
-          >
-            <LogOut className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-            <span>Log out</span>
+            <ChevronUp
+              className={cn(
+                "h-4 w-4 shrink-0 text-white/45 transition-transform duration-200 group-hover:text-white/75",
+                profileMenuOpen ? "rotate-180" : "",
+              )}
+            />
           </button>
         </div>
       </div>
