@@ -30,6 +30,10 @@ interface MultiSelectFieldProps {
   onChange: (ids: string[]) => void;
 }
 
+function filenameWithoutExtension(filename: string) {
+  return filename.replace(/\.[^.]+$/, "");
+}
+
 export function MultiSelectField({
   id,
   label,
@@ -139,9 +143,14 @@ function AddSongs({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedName = name.trim();
+    const filenameTitle = audioFile
+      ? filenameWithoutExtension(audioFile.name)
+      : "";
 
     onSubmit({
-      name: mode === "single" ? trimmedName : undefined,
+      // Send the browser-provided filename when no custom title was entered.
+      // It preserves Unicode characters, including Chinese, during upload.
+      name: mode === "single" ? trimmedName || filenameTitle : undefined,
       artistIds,
       albumIds,
       genreIds,
