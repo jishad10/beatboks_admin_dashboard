@@ -72,6 +72,8 @@ interface BulkUploadProgress {
 }
 
 const BULK_UPLOAD_BATCH_SIZE = 10;
+const BULK_NAME_REPAIR_INTERVAL_MS = 2_000;
+const BULK_NAME_REPAIR_MAX_ATTEMPTS = 150;
 
 function getApiBaseUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_BACKEND_API_URL;
@@ -105,6 +107,71 @@ function formatDuration(seconds?: number) {
 
 function appendIds(formData: FormData, key: string, values: string[]) {
   values.forEach((value) => formData.append(key, value));
+}
+
+function filenameWithoutExtension(filename: string) {
+  return filename.replace(/\.[^.]+$/, "");
+}
+
+function wait(milliseconds: number) {
+  return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
+}
+
+interface UploadJobStatus {
+  state: string;
+  result?: { songId?: string };
+}
+
+async function repairBulkSongNames(
+  jobIds: Array<string | number>,
+  files: File[],
+  accessToken: string,
+) {
+  const pending = new Map(
+    jobIds.map((jobId, index) => [String(jobId), files[index]]),
+  );
+
+  for (
+    let attempt = 0;
+    pending.size && attempt < BULK_NAME_REPAIR_MAX_ATTEMPTS;
+    attempt += 1
+  ) {
+    await Promise.all(
+      Array.from(pending.entries()).map(async ([jobId, file]) => {
+        if (!file) {
+          pending.delete(jobId);
+          return;
+        }
+
+        try {
+          const statusResponse = await fetch(
+            `${getApiBaseUrl()}/song/job/${jobId}/status`,
+            { headers: authHeaders(accessToken) },
+          );
+          const statusPayload = (await statusResponse
+            .json()
+            .catch(() => null)) as ApiResponse<UploadJobStatus> | null;
+          const songId = statusPayload?.data?.result?.songId;
+
+          if (statusPayload?.data?.state !== "completed" || !songId) return;
+
+          const updateFormData = new FormData();
+          updateFormData.append("name", filenameWithoutExtension(file.name));
+          const updateResponse = await fetch(`${getApiBaseUrl()}/song/${songId}`, {
+            method: "PUT",
+            headers: authHeaders(accessToken),
+            body: updateFormData,
+          });
+
+          if (updateResponse.ok) pending.delete(jobId);
+        } catch {
+          // Jobs that are still queued or temporarily unavailable are retried.
+        }
+      }),
+    );
+
+    if (pending.size) await wait(BULK_NAME_REPAIR_INTERVAL_MS);
+  }
 }
 
 function buildSongFormData(values: SongFormValues, includeName: boolean) {
@@ -462,6 +529,16 @@ function SongList() {
           message: data?.message,
         });
         setBulkQueueOpen(true);
+        // Browser multipart filenames can lose non-Latin characters before the
+        // queue receives them. Restore every completed song title from the
+        // original browser File object, which preserves the Unicode filename.
+        if (accessToken) {
+          void repairBulkSongNames(
+            bulkData?.jobIds ?? [],
+            variables.values.audioFiles ?? [],
+            accessToken,
+          ).then(() => queryClient.invalidateQueries({ queryKey: ["songs"] }));
+        }
         await queryClient.invalidateQueries({
           queryKey: ["song-queue-stats"],
         });
